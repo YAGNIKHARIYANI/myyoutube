@@ -82,7 +82,10 @@
       </form>
       <div class="scheduler-bar">
         <span id="schedulerStatusText">Hourly server collector: initializing...</span>
-        <span class="muted">Saved to <code>data/history/*.json</code></span>
+        <span class="muted">
+          <span id="cookieStatusText">Browser Cookie: 0 B</span>
+          • <button type="button" class="link-btn" id="clearCookiesBtn" title="Clear browser cookie backup">Clear Cookie</button>
+        </span>
       </div>
     </section>
 
@@ -279,6 +282,9 @@
         </a>
         <button class="btn btn-primary" type="button" id="mobileOpenJsonBtn">
           Inspect Selected Video JSON
+        </button>
+        <button class="btn btn-danger" type="button" id="mobileClearCookiesBtn">
+          Clear Browser Cookie Data
         </button>
       </div>
     </section>

@@ -2,28 +2,146 @@
   'use strict';
 
   const VIEW_PREF_KEY = 'ytw_view_pref';
+  const COOKIE_MAX_AGE = 31536000; // 1 year
+  const COOKIE_CHUNK_SIZE = 2800;
+  const COOKIE_MAX_CHUNKS = 3;
+  const HISTORY_CACHE_KEY = 'ytw_history_cache';
+
+  const BrowserCookieStore = {
+    setCookie(name, value, maxAgeSec = COOKIE_MAX_AGE) {
+      const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${maxAgeSec}; SameSite=Lax${secure}`;
+    },
+    getCookie(name) {
+      const prefix = `${name}=`;
+      const parts = document.cookie ? document.cookie.split('; ') : [];
+      for (const part of parts) {
+        if (part.startsWith(prefix)) {
+          try {
+            return decodeURIComponent(part.slice(prefix.length));
+          } catch {
+            return null;
+          }
+        }
+      }
+      return null;
+    },
+    deleteCookie(name) {
+      document.cookie = `${name}=; path=/; max-age=0; SameSite=Lax`;
+    },
+    loadPrefs() {
+      try {
+        const raw = this.getCookie('ytw_prefs');
+        return raw ? JSON.parse(raw) : {};
+      } catch {
+        return {};
+      }
+    },
+    savePrefs(prefs) {
+      try {
+        this.setCookie('ytw_prefs', JSON.stringify(prefs));
+      } catch {
+        // ignore cookie write errors
+      }
+    },
+    saveWatchlist(videos) {
+      const compact = (videos || []).map((v) => ({
+        id: v.videoId,
+        u: v.originalUrl || v.canonicalUrl,
+        t: String(v.title || '').slice(0, 60),
+        a: String(v.author || '').slice(0, 32),
+        iv: v.initialViews || 0,
+        lv: v.latestViews || 0,
+        hd: v.hourlyDelta || 0,
+        dg: v.dailyGain || 0,
+        lf: v.lastFetchedAt || ''
+      }));
+
+      const json = JSON.stringify(compact);
+      let chunkIdx = 0;
+      for (let i = 0; i < json.length && chunkIdx < COOKIE_MAX_CHUNKS; i += COOKIE_CHUNK_SIZE) {
+        this.setCookie(`ytw_v${chunkIdx}`, json.slice(i, i + COOKIE_CHUNK_SIZE));
+        chunkIdx++;
+      }
+      for (let j = chunkIdx; j < 6; j++) {
+        this.deleteCookie(`ytw_v${j}`);
+      }
+
+      try {
+        localStorage.setItem('ytw_videos_backup', JSON.stringify(videos || []));
+      } catch {
+        // ignore storage quota
+      }
+    },
+    loadWatchlist() {
+      let combined = '';
+      for (let i = 0; i < COOKIE_MAX_CHUNKS; i++) {
+        const part = this.getCookie(`ytw_v${i}`);
+        if (!part) break;
+        combined += part;
+      }
+      if (!combined) return [];
+      try {
+        const parsed = JSON.parse(combined);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    },
+    saveVideoHistory(videoId, history) {
+      if (!videoId || !history) return;
+      try {
+        const cache = JSON.parse(localStorage.getItem(HISTORY_CACHE_KEY) || '{}');
+        cache[videoId] = history;
+        localStorage.setItem(HISTORY_CACHE_KEY, JSON.stringify(cache));
+      } catch {
+        // ignore quota
+      }
+    },
+    getByteSize() {
+      return new Blob([document.cookie || '']).size;
+    },
+    clearAll() {
+      this.deleteCookie('ytw_prefs');
+      for (let i = 0; i < 6; i++) {
+        this.deleteCookie(`ytw_v${i}`);
+      }
+      try {
+        localStorage.removeItem(VIEW_PREF_KEY);
+        localStorage.removeItem('ytw_videos_backup');
+        localStorage.removeItem(HISTORY_CACHE_KEY);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const savedPrefs = BrowserCookieStore.loadPrefs();
 
   const state = {
     videos: [],
     overview: null,
     scheduler: null,
     serverStats: null,
-    selectedVideoId: null,
+    selectedVideoId: savedPrefs.selectedVideoId || null,
     selectedAnalytics: null,
     selectedRawJson: null,
-    chartMode: 'hourly-views',
+    chartMode: savedPrefs.chartMode || 'hourly-views',
     activeTab: 'hourly',
     searchQuery: '',
-    sortBy: 'added',
-    viewPref: localStorage.getItem(VIEW_PREF_KEY) || 'auto',
+    sortBy: savedPrefs.sortBy || 'added',
+    viewPref: savedPrefs.viewPref || localStorage.getItem(VIEW_PREF_KEY) || 'auto',
     resolvedMode: 'desktop',
-    mobileTab: 'feed'
+    mobileTab: 'feed',
+    hasSyncedCookies: false
   };
 
   const els = {
     activeModeBadge: document.getElementById('activeModeBadge'),
     serverStatsText: document.getElementById('serverStatsText'),
     schedulerStatusText: document.getElementById('schedulerStatusText'),
+    cookieStatusText: document.getElementById('cookieStatusText'),
+    clearCookiesBtn: document.getElementById('clearCookiesBtn'),
     syncAllBtn: document.getElementById('syncAllBtn'),
     addVideoForm: document.getElementById('addVideoForm'),
     videoUrlInput: document.getElementById('videoUrlInput'),
@@ -61,6 +179,7 @@
     copyJsonBtn: document.getElementById('copyJsonBtn'),
     mobileToolsTelemetry: document.getElementById('mobileToolsTelemetry'),
     mobileOpenJsonBtn: document.getElementById('mobileOpenJsonBtn'),
+    mobileClearCookiesBtn: document.getElementById('mobileClearCookiesBtn'),
     mobileConnectBtn: document.getElementById('mobileConnectBtn'),
     phoneModal: document.getElementById('phoneModal'),
     closePhoneModalBtn: document.getElementById('closePhoneModalBtn'),
@@ -177,6 +296,25 @@
     if (changed && !els.inspectorSection.hidden) {
       renderChart();
     }
+    if (els.cookieStatusText) {
+      persistBrowserState();
+    }
+  }
+
+  function persistBrowserState() {
+    BrowserCookieStore.savePrefs({
+      viewPref: state.viewPref,
+      chartMode: state.chartMode,
+      sortBy: state.sortBy,
+      selectedVideoId: state.selectedVideoId
+    });
+    if (state.hasLoadedOverview && Array.isArray(state.videos)) {
+      BrowserCookieStore.saveWatchlist(state.videos);
+    }
+    if (els.cookieStatusText) {
+      const bytes = BrowserCookieStore.getByteSize();
+      els.cookieStatusText.textContent = `Browser Cookie: ${fmtBytes(bytes)} (${state.videos.length} videos)`;
+    }
   }
 
   function setMobileTab(tabName) {
@@ -229,7 +367,32 @@
   }
 
   async function loadOverview(autoSelectFirst = false) {
-    const data = await apiJson('/api/overview');
+    let data = await apiJson('/api/overview');
+
+    // On first load of session, restore any video links saved in browser cookies if missing on server
+    if (!state.hasSyncedCookies) {
+      state.hasSyncedCookies = true;
+      const cookieList = BrowserCookieStore.loadWatchlist();
+      const serverIds = new Set((data.videos || []).map((v) => v.videoId));
+      const missingLinks = cookieList
+        .filter((item) => item && item.id && item.u && !serverIds.has(item.id))
+        .map((item) => item.u);
+
+      if (missingLinks.length > 0) {
+        try {
+          await apiJson('/api/videos', {
+            method: 'POST',
+            body: JSON.stringify({ urls: missingLinks.join('\n') })
+          });
+          data = await apiJson('/api/overview');
+          showToast(`Restored ${missingLinks.length} video(s) from browser cookie`, 'info');
+        } catch {
+          // ignore restore failure
+        }
+      }
+    }
+
+    state.hasLoadedOverview = true;
     state.videos = data.videos || [];
     state.overview = data.overview;
     state.scheduler = data.scheduler;
@@ -238,6 +401,7 @@
     renderHeaderAndKpis();
     renderVideosGrid();
     renderLeaderboard();
+    persistBrowserState();
 
     if (state.selectedVideoId && state.videos.some((v) => v.videoId === state.selectedVideoId)) {
       await loadInspector(state.selectedVideoId, false);
@@ -495,6 +659,8 @@
 
     state.selectedAnalytics = analytics;
     state.selectedRawJson = rawJson;
+    BrowserCookieStore.saveVideoHistory(videoId, rawJson);
+    persistBrowserState();
 
     renderInspector();
 
@@ -1040,10 +1206,27 @@
     applyViewMode('mobile');
   });
 
+  function handleClearCookies() {
+    BrowserCookieStore.clearAll();
+    if (els.cookieStatusText) {
+      els.cookieStatusText.textContent = 'Browser Cookie: 0 B (cleared)';
+    }
+    showToast('Cleared browser cookies & local cache', 'info');
+  }
+
+  if (els.clearCookiesBtn) {
+    els.clearCookiesBtn.addEventListener('click', handleClearCookies);
+  }
+  if (els.mobileClearCookiesBtn) {
+    els.mobileClearCookiesBtn.addEventListener('click', handleClearCookies);
+  }
+
   document.querySelectorAll('.seg-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.chartMode === state.chartMode);
     btn.addEventListener('click', () => {
       state.chartMode = btn.dataset.chartMode;
       document.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      persistBrowserState();
       renderChart();
     });
   });
@@ -1066,8 +1249,10 @@
     renderVideosGrid();
   });
 
+  els.sortSelect.value = state.sortBy;
   els.sortSelect.addEventListener('change', (e) => {
     state.sortBy = e.target.value;
+    persistBrowserState();
     renderVideosGrid();
   });
 
