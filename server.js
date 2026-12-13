@@ -1,8 +1,25 @@
 'use strict';
 
+const fsSync = require('node:fs');
+const path = require('node:path');
+
+// Load local .env if present (ignored by git; Vercel injects env vars automatically)
+try {
+  const envPath = path.join(__dirname, '.env');
+  if (fsSync.existsSync(envPath)) {
+    for (const line of fsSync.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+      const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+      if (!m) continue;
+      const val = m[2].replace(/^["']|["']$/g, '');
+      if (process.env[m[1]] === undefined) process.env[m[1]] = val;
+    }
+  }
+} catch {
+  // ignore
+}
+
 const http = require('node:http');
 const fs = require('node:fs/promises');
-const path = require('node:path');
 
 const { HourlyScheduler } = require('./lib/scheduler');
 const { getLanUrls, sendError, ensureSeeded, handleApiRequest } = require('./lib/apiHandler');
