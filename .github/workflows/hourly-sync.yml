@@ -1,0 +1,23 @@
+name: Hourly YouTube Views Sync
+
+on:
+  schedule:
+    - cron: '0 * * * *'
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    if: ${{ vars.VERCEL_APP_URL != '' }}
+    steps:
+      - name: Trigger Vercel /api/cron
+        env:
+          VERCEL_APP_URL: ${{ vars.VERCEL_APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          URL="${VERCEL_APP_URL%/}/api/cron"
+          if [ -n "$CRON_SECRET" ]; then
+            curl -fsSL -H "Authorization: Bearer $CRON_SECRET" "$URL"
+          else
+            curl -fsSL "$URL"
+          fi

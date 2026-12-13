@@ -28,6 +28,16 @@ Open `http://127.0.0.1:3000` (or the LAN IP printed in the console for mobile de
 - `PORT` — HTTP server port (default: `3000`)
 - `HOST` — Bind address (default: `0.0.0.0`)
 - `POLL_INTERVAL_MINUTES` — Auto-fetch interval in minutes (default: `60`)
+- `KV_REST_API_URL` & `KV_REST_API_TOKEN` (or `UPSTASH_REDIS_REST_URL` & `UPSTASH_REDIS_REST_TOKEN`) — Optional persistent Redis/KV JSON store for Vercel
+- `CRON_SECRET` — Optional bearer token protecting `/api/cron`
+
+## Deploy on Vercel (Hobby & Pro)
+
+1. Import this repository in Vercel (`vercel.json` automatically serves `public/` and routes `/api/*` to `api/index.js`).
+2. **Persistent JSON Data Storage:** In your Vercel project, go to **Storage → Create Database → Upstash Redis (KV)** and connect it to the project. This injects `KV_REST_API_URL` & `KV_REST_API_TOKEN` (or `UPSTASH_REDIS_REST_URL` & `UPSTASH_REDIS_REST_TOKEN`) automatically so hourly & daily JSON data persists across deployments.
+3. **Hourly Auto-Sync on Vercel Hobby:**
+   - `vercel.json` configures a Hobby-compatible daily cron (`0 0 * * *`) at `/api/cron`.
+   - For **hourly** automatic snapshots on Vercel Hobby, set a repository Variable `VERCEL_APP_URL` (e.g. `https://your-project.vercel.app`) in GitHub **Settings → Secrets and variables → Actions → Variables** to enable the included `.github/workflows/hourly-sync.yml` workflow.
 
 ## Tests
 

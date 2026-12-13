@@ -266,17 +266,37 @@
     els.kpiDailyGain.textContent = fmtDelta(ov.totalDailyGain || 0);
     els.kpiDailyGain.className = `kpi-value ${deltaClass(ov.totalDailyGain || 0)}`;
 
-    const telemetry = `RAM ${stats.rssMB ?? 0} MB • JSON ${fmtBytes(
+    const storageMode = stats.storageMode;
+    const storeTag =
+      storageMode?.mode === 'vercel-kv'
+        ? 'Vercel KV'
+        : storageMode?.mode === 'vercel-tmp'
+          ? 'Vercel /tmp (ephemeral)'
+          : 'Local JSON';
+
+    const telemetry = `${storeTag} • RAM ${stats.rssMB ?? 0} MB • ${fmtBytes(
       stats.storageBytes || 0
     )} (${stats.storageFiles || 0} files)`;
     els.serverStatsText.textContent = telemetry;
-    els.mobileToolsTelemetry.textContent = `${telemetry} • Uptime ${stats.uptimeSec ?? 0}s`;
+    els.mobileToolsTelemetry.textContent = `${
+      storageMode?.label || telemetry
+    } • Uptime ${stats.uptimeSec ?? 0}s`;
 
-    updateSchedulerLabel(sched);
+    updateSchedulerLabel(sched, storageMode);
   }
 
-  function updateSchedulerLabel(sched = state.scheduler) {
+  function updateSchedulerLabel(sched = state.scheduler, storageMode = state.serverStats?.storageMode) {
     if (!sched) return;
+    if (sched.mode === 'vercel-serverless') {
+      const lastTxt = sched.lastRunAt ? `Last sync: ${fmtRelative(sched.lastRunAt)}` : 'Ready';
+      const warn =
+        storageMode && !storageMode.persistent
+          ? ' • Connect Upstash Redis in Vercel Storage for permanent hourly JSON'
+          : ' • Persistent Vercel KV active';
+      els.schedulerStatusText.textContent = `Vercel Serverless (/api/cron) • ${lastTxt}${warn}`;
+      return;
+    }
+
     const nextMs = sched.nextRunAt ? new Date(sched.nextRunAt).getTime() - Date.now() : null;
     let nextTxt = 'scheduled';
     if (nextMs !== null) {
