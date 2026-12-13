@@ -1,0 +1,146 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+
+const { extractVideoId, parseBulkInputs, fetchVideoLive } = require('../lib/youtube');
+const { recordSnapshot, getVideoHistory, removeVideo, DATA_DIR } = require('../lib/storage');
+const { buildVideoAnalytics, buildOverviewMetrics } = require('../lib/analytics');
+
+test('extractVideoId supports youtu.be with ?si=, watch?v=, shorts, and raw IDs', () => {
+  assert.equal(
+    extractVideoId('https://youtu.be/vBk5QPlcLzs?si=qohasTVsgtGNSN2k'),
+    'vBk5QPlcLzs'
+  );
+  assert.equal(
+    extractVideoId('https://youtu.be/vvHv9vL9ocg?si=YprDm1cRmUB-Rzqy'),
+    'vvHv9vL9ocg'
+  );
+  assert.equal(extractVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=12s'), 'dQw4w9WgXcQ');
+  assert.equal(extractVideoId('https://youtube.com/shorts/abcdefghijk'), 'abcdefghijk');
+  assert.equal(extractVideoId('vBk5QPlcLzs'), 'vBk5QPlcLzs');
+  assert.equal(extractVideoId('https://example.com/not-youtube'), null);
+});
+
+test('parseBulkInputs deduplicates multiple URLs', () => {
+  const parsed = parseBulkInputs(
+    'https://youtu.be/vBk5QPlcLzs?si=1, https://youtu.be/vvHv9vL9ocg?si=2\nhttps://www.youtube.com/watch?v=vBk5QPlcLzs'
+  );
+  assert.equal(parsed.length, 2);
+  assert.deepEqual(
+    parsed.map((p) => p.videoId),
+    ['vBk5QPlcLzs', 'vvHv9vL9ocg']
+  );
+});
+
+test('storage records hourly buckets and matches daily totals across days', async () => {
+  const testId = 'testVid0001';
+  await removeVideo(testId, true);
+
+  try {
+    // Day 1, Hour 10
+    await recordSnapshot(
+      {
+        videoId: testId,
+        canonicalUrl: `https://www.youtube.com/watch?v=${testId}`,
+        title: 'Test Video',
+        author: 'Test Channel',
+        views: 1000,
+        thumbnail: 'https://i.ytimg.com/vi/testVid0001/hqdefault.jpg',
+        fallbackThumbnail: 'https://i.ytimg.com/vi/testVid0001/hqdefault.jpg',
+        durationSeconds: 120,
+        publishedAt: '2026-12-12T00:00:00Z',
+        isLive: false,
+        fetchedAt: new Date(2026, 11, 12, 10, 15, 0).toISOString()
+      },
+      `https://youtu.be/${testId}`,
+      'test'
+    );
+
+    // Day 1, Hour 11 (+50)
+    await recordSnapshot(
+      {
+        videoId: testId,
+        canonicalUrl: `https://www.youtube.com/watch?v=${testId}`,
+        title: 'Test Video',
+        author: 'Test Channel',
+        views: 1050,
+        thumbnail: 'https://i.ytimg.com/vi/testVid0001/hqdefault.jpg',
+        fallbackThumbnail: 'https://i.ytimg.com/vi/testVid0001/hqdefault.jpg',
+        durationSeconds: 120,
+        publishedAt: '2026-12-12T00:00:00Z',
+        isLive: false,
+        fetchedAt: new Date(2026, 11, 12, 11, 5, 0).toISOString()
+      },
+      null,
+      'test'
+    );
+
+    // Day 2, Hour 00 (+30 from Day 1 end)
+    const res = await recordSnapshot(
+      {
+        videoId: testId,
+        canonicalUrl: `https://www.youtube.com/watch?v=${testId}`,
+        title: 'Test Video',
+        author: 'Test Channel',
+        views: 1080,
+        thumbnail: 'https://i.ytimg.com/vi/testVid0001/hqdefault.jpg',
+        fallbackThumbnail: 'https://i.ytimg.com/vi/testVid0001/hqdefault.jpg',
+        durationSeconds: 120,
+        publishedAt: '2026-12-12T00:00:00Z',
+        isLive: false,
+        fetchedAt: new Date(2026, 11, 13, 0, 5, 0).toISOString()
+      },
+      null,
+      'test'
+    );
+
+    const history = await getVideoHistory(testId);
+    assert.equal(history.hourly.length, 3);
+    assert.equal(history.hourly[1].deltaFromPrev, 50);
+    assert.equal(history.hourly[2].deltaFromPrev, 30);
+
+    assert.equal(history.daily['2026-12-12'].dailyGain, 50);
+    assert.equal(history.daily['2026-12-13'].previousDayEndViews, 1050);
+    assert.equal(history.daily['2026-12-13'].dailyGain, 30);
+
+    const analytics = buildVideoAnalytics(res.video, history);
+    assert.equal(analytics.summary.totalGain, 80);
+    assert.equal(analytics.summary.lastHourDelta, 30);
+    assert.equal(analytics.summary.bestDay.date, '2026-12-12');
+    assert.equal(analytics.summary.milestone.nextMilestone, 2500);
+    assert.ok(['accelerating', 'steady', 'slowing'].includes(analytics.summary.velocityTrend));
+
+    const ov = buildOverviewMetrics([res.video]);
+    assert.equal(ov.comparison.length, 1);
+    assert.equal(ov.fastestVideo.videoId, testId);
+  } finally {
+    await removeVideo(testId, true);
+    // Clean empty videos.json created solely by this test if no real videos exist
+    const videosFile = path.join(DATA_DIR, 'videos.json');
+    try {
+      const content = JSON.parse(await fs.readFile(videosFile, 'utf8'));
+      if (Array.isArray(content.videos) && content.videos.length === 0) {
+        await fs.rm(videosFile, { force: true });
+      }
+    } catch {
+      // ignore
+    }
+  }
+});
+
+test('live fetch extracts real YouTube metadata for user sample links', async () => {
+  const [v1, v2] = await Promise.all([
+    fetchVideoLive('vBk5QPlcLzs'),
+    fetchVideoLive('vvHv9vL9ocg')
+  ]);
+  assert.equal(v1.videoId, 'vBk5QPlcLzs');
+  assert.ok(v1.views > 0);
+  assert.ok(v1.title.length > 0);
+
+  assert.equal(v2.videoId, 'vvHv9vL9ocg');
+  assert.ok(v2.views > 0);
+  assert.ok(v2.title.length > 0);
+});

@@ -1,0 +1,21 @@
+{
+  "name": "youtube-watcher",
+  "version": "1.0.0",
+  "description": "Lightweight YouTube view tracker with hourly JSON snapshots, daily aggregations, and live difference analytics.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "keywords": [
+    "youtube",
+    "views",
+    "analytics",
+    "tracker",
+    "json"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
