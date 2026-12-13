@@ -1,8 +1,7 @@
 (() => {
   'use strict';
 
-  const VIEW_PREF_KEY = 'ytw_view_pref';
-  const COOKIE_MAX_AGE = 31536000; // 1 year
+  const COOKIE_MAX_AGE = 31536000;
   const COOKIE_CHUNK_SIZE = 2800;
   const COOKIE_MAX_CHUNKS = 3;
   const HISTORY_CACHE_KEY = 'ytw_history_cache';
@@ -97,22 +96,6 @@
       } catch {
         // ignore quota
       }
-    },
-    getByteSize() {
-      return new Blob([document.cookie || '']).size;
-    },
-    clearAll() {
-      this.deleteCookie('ytw_prefs');
-      for (let i = 0; i < 6; i++) {
-        this.deleteCookie(`ytw_v${i}`);
-      }
-      try {
-        localStorage.removeItem(VIEW_PREF_KEY);
-        localStorage.removeItem('ytw_videos_backup');
-        localStorage.removeItem(HISTORY_CACHE_KEY);
-      } catch {
-        // ignore
-      }
     }
   };
 
@@ -122,43 +105,34 @@
     videos: [],
     overview: null,
     scheduler: null,
-    serverStats: null,
     selectedVideoId: savedPrefs.selectedVideoId || null,
     selectedAnalytics: null,
     selectedRawJson: null,
     chartMode: savedPrefs.chartMode || 'hourly-views',
     activeTab: 'hourly',
     searchQuery: '',
-    sortBy: savedPrefs.sortBy || 'added',
-    viewPref: savedPrefs.viewPref || localStorage.getItem(VIEW_PREF_KEY) || 'auto',
-    resolvedMode: 'desktop',
-    mobileTab: 'feed',
-    hasSyncedCookies: false
+    mobileTab: 'videos',
+    hasSyncedCookies: false,
+    hasLoadedOverview: false
   };
 
   const els = {
-    activeModeBadge: document.getElementById('activeModeBadge'),
-    serverStatsText: document.getElementById('serverStatsText'),
-    schedulerStatusText: document.getElementById('schedulerStatusText'),
-    cookieStatusText: document.getElementById('cookieStatusText'),
-    clearCookiesBtn: document.getElementById('clearCookiesBtn'),
+    statusSubtitle: document.getElementById('statusSubtitle'),
     syncAllBtn: document.getElementById('syncAllBtn'),
     addVideoForm: document.getElementById('addVideoForm'),
     videoUrlInput: document.getElementById('videoUrlInput'),
-    pasteLinkBtn: document.getElementById('pasteLinkBtn'),
     addVideoBtn: document.getElementById('addVideoBtn'),
     kpiVideosCount: document.getElementById('kpiVideosCount'),
     kpiTotalViews: document.getElementById('kpiTotalViews'),
     kpiHourlyDelta: document.getElementById('kpiHourlyDelta'),
-    kpiFastestSub: document.getElementById('kpiFastestSub'),
     kpiDailyGain: document.getElementById('kpiDailyGain'),
     searchInput: document.getElementById('searchInput'),
-    sortSelect: document.getElementById('sortSelect'),
     videosGrid: document.getElementById('videosGrid'),
     leaderboardSection: document.getElementById('leaderboardSection'),
     leaderboardBody: document.getElementById('leaderboardBody'),
     fastestLeaderPill: document.getElementById('fastestLeaderPill'),
     inspectorSection: document.getElementById('inspectorSection'),
+    backToVideosBtn: document.getElementById('backToVideosBtn'),
     inspectorThumb: document.getElementById('inspectorThumb'),
     inspectorTitle: document.getElementById('inspectorTitle'),
     inspectorAuthor: document.getElementById('inspectorAuthor'),
@@ -177,14 +151,6 @@
     rawJsonViewer: document.getElementById('rawJsonViewer'),
     jsonFileLabel: document.getElementById('jsonFileLabel'),
     copyJsonBtn: document.getElementById('copyJsonBtn'),
-    mobileToolsTelemetry: document.getElementById('mobileToolsTelemetry'),
-    mobileOpenJsonBtn: document.getElementById('mobileOpenJsonBtn'),
-    mobileClearCookiesBtn: document.getElementById('mobileClearCookiesBtn'),
-    mobileConnectBtn: document.getElementById('mobileConnectBtn'),
-    phoneModal: document.getElementById('phoneModal'),
-    closePhoneModalBtn: document.getElementById('closePhoneModalBtn'),
-    lanUrlsList: document.getElementById('lanUrlsList'),
-    previewMobileBtn: document.getElementById('previewMobileBtn'),
     toastContainer: document.getElementById('toastContainer')
   };
 
@@ -217,31 +183,14 @@
     return `${m}:${String(s).padStart(2, '0')}`;
   }
 
-  function fmtBytes(bytes) {
-    if (!bytes) return '0 B';
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-  }
-
   function fmtRelative(iso) {
     if (!iso) return 'Never';
     const diffSec = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
-    if (diffSec < 15) return 'Just now';
+    if (diffSec < 15) return 'just now';
     if (diffSec < 60) return `${diffSec}s ago`;
     if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
     if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
     return `${Math.floor(diffSec / 86400)}d ago`;
-  }
-
-  function fmtLocalTime(iso) {
-    if (!iso) return '—';
-    return new Date(iso).toLocaleString([], {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
   }
 
   function escHtml(str) {
@@ -257,7 +206,7 @@
     toast.className = `toast ${type}`;
     toast.textContent = message;
     els.toastContainer.appendChild(toast);
-    setTimeout(() => toast.remove(), 4200);
+    setTimeout(() => toast.remove(), 3800);
   }
 
   async function copyText(text) {
@@ -286,68 +235,21 @@
     return ok;
   }
 
-  // =========================================================================
-  // View Mode Management (Auto-detect Mobile + Manual Override Option)
-  // =========================================================================
-  function isMobileDeviceOrViewport() {
-    const isNarrow = window.matchMedia('(max-width: 768px)').matches;
-    const isMobileUA = /Android|iPhone|iPad|iPod|Mobi|BlackBerry|IEMobile/i.test(
-      navigator.userAgent
-    );
-    return isNarrow || (isMobileUA && window.innerWidth <= 920);
-  }
-
-  function applyViewMode(pref = state.viewPref) {
-    state.viewPref = pref;
-    localStorage.setItem(VIEW_PREF_KEY, pref);
-
-    const resolved =
-      pref === 'auto' ? (isMobileDeviceOrViewport() ? 'mobile' : 'desktop') : pref;
-    const changed = state.resolvedMode !== resolved;
-    state.resolvedMode = resolved;
-
-    document.body.dataset.viewMode = resolved;
-    document.querySelectorAll('.view-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.viewPref === pref);
-    });
-
-    const label =
-      pref === 'auto'
-        ? `${resolved === 'mobile' ? 'Mobile' : 'Desktop'} (Auto)`
-        : resolved === 'mobile'
-          ? 'Mobile View'
-          : 'Desktop View';
-    els.activeModeBadge.textContent = label;
-
-    if (changed && !els.inspectorSection.hidden) {
-      renderChart();
-    }
-    if (els.cookieStatusText) {
-      persistBrowserState();
-    }
-  }
-
   function persistBrowserState() {
     BrowserCookieStore.savePrefs({
-      viewPref: state.viewPref,
       chartMode: state.chartMode,
-      sortBy: state.sortBy,
       selectedVideoId: state.selectedVideoId
     });
     if (state.hasLoadedOverview && Array.isArray(state.videos)) {
       BrowserCookieStore.saveWatchlist(state.videos);
     }
-    if (els.cookieStatusText) {
-      const bytes = BrowserCookieStore.getByteSize();
-      els.cookieStatusText.textContent = `Browser Cookie: ${fmtBytes(bytes)} (${state.videos.length} videos)`;
-    }
   }
 
   function setMobileTab(tabName) {
     state.mobileTab = tabName;
-    document.body.dataset.mobileTab = tabName;
-    document.querySelectorAll('.mob-nav-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.mobNav === tabName);
+    document.body.dataset.tab = tabName;
+    document.querySelectorAll('.itab-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mobTab === tabName);
     });
     if (tabName === 'analytics' && !els.inspectorSection.hidden) {
       requestAnimationFrame(() => renderChart());
@@ -367,7 +269,7 @@
     return data;
   }
 
-  async function addLinksToServer(rawLinks, switchToFeedOnMobile = true) {
+  async function addLinksToServer(rawLinks) {
     const res = await apiJson('/api/videos', {
       method: 'POST',
       body: JSON.stringify({ urls: rawLinks })
@@ -376,8 +278,8 @@
     const first = res.added?.[0]?.video;
     showToast(
       count === 1 && first
-        ? `Added "${first.title}" (${fmtNum(first.latestViews)} views)`
-        : `Added/updated ${count} video(s) on server`,
+        ? `Added "${first.title}" • ${fmtNum(first.latestViews)} views`
+        : `Added ${count} video(s)`,
       'success'
     );
     if (res.errors?.length) {
@@ -387,15 +289,11 @@
     if (first?.videoId) {
       await loadInspector(first.videoId, false);
     }
-    if (switchToFeedOnMobile && state.resolvedMode === 'mobile') {
-      setMobileTab('feed');
-    }
   }
 
   async function loadOverview(autoSelectFirst = false) {
     let data = await apiJson('/api/overview');
 
-    // On first load of session, restore any video links saved in browser cookies if missing on server
     if (!state.hasSyncedCookies) {
       state.hasSyncedCookies = true;
       const cookieList = BrowserCookieStore.loadWatchlist();
@@ -411,7 +309,6 @@
             body: JSON.stringify({ urls: missingLinks.join('\n') })
           });
           data = await apiJson('/api/overview');
-          showToast(`Restored ${missingLinks.length} video(s) from browser cookie`, 'info');
         } catch {
           // ignore restore failure
         }
@@ -422,7 +319,6 @@
     state.videos = data.videos || [];
     state.overview = data.overview;
     state.scheduler = data.scheduler;
-    state.serverStats = data.serverStats;
 
     renderHeaderAndKpis();
     renderVideosGrid();
@@ -441,7 +337,6 @@
 
   function renderHeaderAndKpis() {
     const ov = state.overview || {};
-    const stats = state.serverStats || {};
     const sched = state.scheduler || {};
 
     els.kpiVideosCount.textContent = fmtNum(ov.videosCount || 0);
@@ -449,59 +344,22 @@
 
     els.kpiHourlyDelta.textContent = fmtDelta(ov.totalHourlyDelta || 0);
     els.kpiHourlyDelta.className = `kpi-value ${deltaClass(ov.totalHourlyDelta || 0)}`;
-    if (ov.fastestVideo) {
-      els.kpiFastestSub.textContent = `Top: ${ov.fastestVideo.title.slice(0, 26)}`;
-    }
 
     els.kpiDailyGain.textContent = fmtDelta(ov.totalDailyGain || 0);
     els.kpiDailyGain.className = `kpi-value ${deltaClass(ov.totalDailyGain || 0)}`;
 
-    const storageMode = stats.storageMode;
-    const storeTag =
-      storageMode?.mode === 'vercel-kv'
-        ? 'Vercel KV'
-        : storageMode?.mode === 'vercel-tmp'
-          ? 'Vercel /tmp (ephemeral)'
-          : 'Local JSON';
+    els.searchInput.hidden = state.videos.length <= 2;
 
-    const telemetry = `${storeTag} • RAM ${stats.rssMB ?? 0} MB • ${fmtBytes(
-      stats.storageBytes || 0
-    )} (${stats.storageFiles || 0} files)`;
-    els.serverStatsText.textContent = telemetry;
-    els.mobileToolsTelemetry.textContent = `${
-      storageMode?.label || telemetry
-    } • Uptime ${stats.uptimeSec ?? 0}s`;
-
-    updateSchedulerLabel(sched, storageMode);
-  }
-
-  function updateSchedulerLabel(sched = state.scheduler, storageMode = state.serverStats?.storageMode) {
-    if (!sched) return;
-    if (sched.mode === 'vercel-serverless') {
-      const lastTxt = sched.lastRunAt ? `Last sync: ${fmtRelative(sched.lastRunAt)}` : 'Ready';
-      const warn =
-        storageMode && !storageMode.persistent
-          ? ' • Connect Upstash Redis in Vercel Storage for permanent hourly JSON'
-          : ' • Persistent Vercel KV active';
-      els.schedulerStatusText.textContent = `Vercel Serverless (/api/cron) • ${lastTxt}${warn}`;
-      return;
+    if (sched.lastRunAt) {
+      els.statusSubtitle.textContent = `Updated ${fmtRelative(sched.lastRunAt)} • Hourly tracking`;
+    } else {
+      els.statusSubtitle.textContent = 'Live views & hourly analytics';
     }
-
-    const nextMs = sched.nextRunAt ? new Date(sched.nextRunAt).getTime() - Date.now() : null;
-    let nextTxt = 'scheduled';
-    if (nextMs !== null) {
-      const mins = Math.max(0, Math.ceil(nextMs / 60000));
-      nextTxt = mins >= 60 ? `in ~${Math.floor(mins / 60)}h ${mins % 60}m` : `in ${mins}m`;
-    }
-    const lastTxt = sched.lastRunAt
-      ? `Last auto-sync: ${fmtRelative(sched.lastRunAt)}`
-      : 'Hourly auto-sync active';
-    els.schedulerStatusText.textContent = `Hourly server collector: every ${sched.intervalMinutes}m • Next ${nextTxt} • ${lastTxt}`;
   }
 
   function getFilteredVideos() {
     const q = state.searchQuery.trim().toLowerCase();
-    let list = state.videos.filter((v) => {
+    return state.videos.filter((v) => {
       if (!q) return true;
       return (
         v.title.toLowerCase().includes(q) ||
@@ -509,22 +367,6 @@
         v.videoId.toLowerCase().includes(q)
       );
     });
-
-    list = [...list].sort((a, b) => {
-      switch (state.sortBy) {
-        case 'views':
-          return (b.latestViews || 0) - (a.latestViews || 0);
-        case 'hourly':
-          return (b.hourlyDelta || 0) - (a.hourlyDelta || 0);
-        case 'daily':
-          return (b.dailyGain || 0) - (a.dailyGain || 0);
-        case 'added':
-        default:
-          return new Date(b.addedAt).getTime() - new Date(a.addedAt).getTime();
-      }
-    });
-
-    return list;
   }
 
   function renderVideosGrid() {
@@ -533,7 +375,7 @@
     if (state.videos.length === 0) {
       els.videosGrid.innerHTML = `
         <div class="empty-state card">
-          No videos tracked yet. Paste a YouTube link above to start hourly JSON tracking!
+          Paste any YouTube link above to start tracking live views.
         </div>
       `;
       return;
@@ -542,7 +384,7 @@
     if (list.length === 0) {
       els.videosGrid.innerHTML = `
         <div class="empty-state card">
-          No videos match "<strong>${escHtml(state.searchQuery)}</strong>".
+          No videos match "${escHtml(state.searchQuery)}".
         </div>
       `;
       return;
@@ -552,10 +394,10 @@
       .map((v) => {
         const isSelected = v.videoId === state.selectedVideoId;
         const dur = fmtDuration(v.durationSeconds);
-        const liveDiffPill =
+        const liveBadge =
           v.liveDiff > 0
-            ? `<span class="pill pill-green">${fmtDelta(v.liveDiff)} live</span>`
-            : `<span class="pill pill-muted">${fmtDelta(v.liveDiff || 0)} Δ</span>`;
+            ? `<span class="pill pill-green">${fmtDelta(v.liveDiff)}</span>`
+            : `<span class="pill pill-muted">${fmtRelative(v.lastFetchedAt)}</span>`;
 
         return `
           <article class="card video-card ${isSelected ? 'selected' : ''}" data-video-id="${escHtml(
@@ -580,17 +422,15 @@
                 <span>${escHtml(v.author)}</span>
                 <a class="video-link" href="${escHtml(
                   v.originalUrl || v.canonicalUrl
-                )}" target="_blank" rel="noopener noreferrer" title="Open link">
-                  youtu.be/${escHtml(v.videoId)} ↗
-                </a>
+                )}" target="_blank" rel="noopener noreferrer">YouTube ↗</a>
               </div>
 
               <div class="views-hero">
                 <div>
-                  <div class="views-label">Current Live Views</div>
+                  <div class="views-label">Views</div>
                   <div class="views-count">${fmtNum(v.latestViews)}</div>
                 </div>
-                ${liveDiffPill}
+                ${liveBadge}
               </div>
 
               <div class="stats-row">
@@ -599,27 +439,15 @@
                   <strong class="${deltaClass(v.hourlyDelta)}">${fmtDelta(v.hourlyDelta)}</strong>
                 </div>
                 <div class="stat-box">
-                  <span>Today Gain</span>
+                  <span>Today</span>
                   <strong class="${deltaClass(v.dailyGain)}">${fmtDelta(v.dailyGain)}</strong>
                 </div>
-                <div class="stat-box">
-                  <span>Total Gain</span>
-                  <strong class="${deltaClass(v.totalTrackedGain)}">${fmtDelta(
-          v.totalTrackedGain
-        )}</strong>
-                </div>
-              </div>
-
-              <div class="video-meta-foot">
-                <span>${v.snapshotsCount || 1} hourly pts • ${v.daysTracked || 1} day(s)</span>
-                <span title="${escHtml(v.lastFetchedAt)}">Fetched ${fmtRelative(v.lastFetchedAt)}</span>
               </div>
 
               <div class="video-actions">
-                <button type="button" class="btn btn-primary btn-sm" data-action="fetch">Fetch Live</button>
+                <button type="button" class="btn btn-primary btn-sm" data-action="fetch">Refresh</button>
                 <button type="button" class="btn btn-secondary btn-sm" data-action="inspect">Analytics</button>
-                <button type="button" class="btn btn-ghost btn-sm" data-action="json">JSON</button>
-                <button type="button" class="btn btn-danger btn-sm" data-action="delete" title="Stop tracking">✕</button>
+                <button type="button" class="btn btn-icon-remove" data-action="delete" aria-label="Remove video">✕</button>
               </div>
             </div>
           </article>
@@ -638,8 +466,8 @@
 
     const leader = state.overview?.fastestVideo;
     els.fastestLeaderPill.textContent = leader
-      ? `Top Mover: ${leader.title} (${fmtDelta(leader.hourlyDelta)}/hr)`
-      : 'Top Mover: —';
+      ? `Top: ${leader.title.slice(0, 20)} (${fmtDelta(leader.hourlyDelta)})`
+      : '—';
 
     els.leaderboardBody.innerHTML = comp
       .map(
@@ -648,25 +476,13 @@
         <td>
           <div class="leader-video-cell">
             <img class="leader-thumb" src="${escHtml(item.thumbnail)}" alt="">
-            <div>
-              <div><strong>${escHtml(item.title)}</strong></div>
-              <div class="muted" style="font-size:0.73rem;">${escHtml(item.author)}</div>
-            </div>
+            <span><strong>${escHtml(item.title)}</strong></span>
           </div>
         </td>
         <td class="num"><strong>${fmtNum(item.latestViews)}</strong></td>
-        <td class="num">
-          <div class="share-bar-wrap">
-            <span class="share-bar"><i style="width:${item.sharePct}%"></i></span>
-            <span>${item.sharePct}%</span>
-          </div>
-        </td>
         <td class="num ${deltaClass(item.hourlyDelta)}">${fmtDelta(item.hourlyDelta)}</td>
         <td class="num ${deltaClass(item.dailyGain)}">${fmtDelta(item.dailyGain)}</td>
-        <td class="num ${deltaClass(item.totalTrackedGain)}">${fmtDelta(
-          item.totalTrackedGain
-        )} (${item.growthPct}%)</td>
-        <td class="num">${fmtNum(item.hourlyRate)}/hr</td>
+        <td class="num">${fmtNum(item.hourlyRate)}/h</td>
       </tr>
     `
       )
@@ -690,7 +506,7 @@
 
     renderInspector();
 
-    if (scrollIntoView && state.resolvedMode === 'desktop') {
+    if (scrollIntoView && window.innerWidth > 768) {
       els.inspectorSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   }
@@ -709,20 +525,18 @@
     els.inspectorTitle.textContent = video.title;
     els.inspectorAuthor.textContent = video.author;
     els.inspectorLink.href = video.originalUrl || video.canonicalUrl;
-    els.inspectorLink.textContent = video.originalUrl || video.canonicalUrl;
     els.inspectorDownloadBtn.href = `/api/videos/${encodeURIComponent(
       video.videoId
     )}/json?download=1`;
     els.inspectorDownloadBtn.download = `${video.videoId}-hourly.json`;
 
-    // Velocity Trend Pill
     const trend = summary.velocityTrend || 'steady';
     els.velocityTrendPill.textContent =
       trend === 'accelerating'
         ? 'Accelerating ▲'
         : trend === 'slowing'
           ? 'Slowing ▼'
-          : 'Steady ●';
+          : 'Steady';
     els.velocityTrendPill.className = `pill ${
       trend === 'accelerating'
         ? 'pill-green'
@@ -731,42 +545,39 @@
           : 'pill-blue'
     }`;
 
-    // Milestone Progress
     const ms = summary.milestone;
     if (ms) {
-      els.milestoneLabel.textContent = `Next Milestone: ${fmtNum(ms.nextMilestone)} views (${ms.progressPct}%)`;
+      els.milestoneLabel.textContent = `Goal: ${fmtNum(ms.nextMilestone)} views (${ms.progressPct}%)`;
       els.milestoneFill.style.width = `${ms.progressPct}%`;
-      let etaTxt = 'Collecting hourly velocity...';
+      let etaTxt = 'Tracking';
       if (ms.estHoursToMilestone !== null) {
         etaTxt =
           ms.estHoursToMilestone >= 48
-            ? `ETA ~${Math.round(ms.estHoursToMilestone / 24)} days`
-            : `ETA ~${ms.estHoursToMilestone} hrs`;
+            ? `~${Math.round(ms.estHoursToMilestone / 24)}d`
+            : `~${ms.estHoursToMilestone}h`;
       }
       els.milestoneEta.textContent = etaTxt;
-      els.milestoneSub.textContent = `${fmtNum(ms.remainingViews)} views remaining from ${fmtNum(
-        summary.latestViews
-      )} (since ${fmtNum(ms.prevMilestone)})`;
+      els.milestoneSub.textContent = `${fmtNum(ms.remainingViews)} views to go`;
     }
 
     const peakText = summary.peakHour
-      ? `${fmtDelta(summary.peakHour.delta)} (${summary.peakHour.hourKey.slice(5)})`
+      ? `${fmtDelta(summary.peakHour.delta)}`
       : '—';
     const bestDayText = summary.bestDay
-      ? `${fmtDelta(summary.bestDay.dailyGain)} (${summary.bestDay.date})`
+      ? `${fmtDelta(summary.bestDay.dailyGain)}`
       : '—';
 
     els.inspectorMetrics.innerHTML = `
       <div class="mini-kpi">
-        <span>Current Views</span>
+        <span>Views</span>
         <strong>${fmtNum(summary.latestViews)}</strong>
       </div>
       <div class="mini-kpi">
-        <span>Last Hour Δ</span>
+        <span>Last Hour</span>
         <strong class="${deltaClass(summary.lastHourDelta)}">${fmtDelta(summary.lastHourDelta)}</strong>
       </div>
       <div class="mini-kpi">
-        <span>Today's Gain</span>
+        <span>Today</span>
         <strong class="${deltaClass(summary.todayGain)}">${fmtDelta(summary.todayGain)}</strong>
       </div>
       <div class="mini-kpi">
@@ -774,14 +585,14 @@
         <strong class="${deltaClass(summary.gain24h)}">${fmtDelta(summary.gain24h)}</strong>
       </div>
       <div class="mini-kpi">
-        <span>Avg Rate / Hour</span>
-        <strong>${fmtNum(summary.avgPerHour)}/hr</strong>
+        <span>Avg / hr</span>
+        <strong>${fmtNum(summary.avgPerHour)}</strong>
       </div>
       <div class="mini-kpi">
-        <span>Projected +24h / +7d</span>
+        <span>Est. +24h</span>
         <strong class="${deltaClass(summary.projectedNext24h)}">${fmtDelta(
       summary.projectedNext24h
-    )} / ${fmtDelta(summary.projectedNext7d)}</strong>
+    )}</strong>
       </div>
       <div class="mini-kpi">
         <span>Peak Hour</span>
@@ -796,7 +607,7 @@
     renderChart();
     renderHourlyTable(hourly);
     renderDailyTable(daily);
-    els.jsonFileLabel.textContent = `data/history/${video.videoId}.json`;
+    els.jsonFileLabel.textContent = `${video.videoId}.json`;
     els.rawJsonViewer.textContent = JSON.stringify(state.selectedRawJson, null, 2);
   }
 
@@ -805,40 +616,40 @@
     if (!data) return;
 
     const container = els.chartContainer;
-    const isMob = state.resolvedMode === 'mobile';
-    const width = Math.max(container.clientWidth || (isMob ? 340 : 720), 300);
-    const height = isMob ? 195 : 230;
-    const pad = { top: 18, right: 14, bottom: 32, left: isMob ? 48 : 64 };
+    const isMob = window.innerWidth <= 768;
+    const width = Math.max(container.clientWidth || (isMob ? 320 : 680), 280);
+    const height = isMob ? 185 : 220;
+    const pad = { top: 16, right: 12, bottom: 28, left: isMob ? 46 : 58 };
     const plotW = width - pad.left - pad.right;
     const plotH = height - pad.top - pad.bottom;
 
     let points = [];
     let isBar = false;
-    let color = '#3b82f6';
+    let color = '#0a84ff';
 
     if (state.chartMode === 'hourly-views') {
       points = data.hourly.map((h) => ({
         label: h.hourKey.slice(5),
         value: h.views,
-        meta: `${h.hourKey} • ${fmtNum(h.views)} views (${fmtDelta(h.deltaFromPrev)} Δ)`
+        meta: `${h.hourKey} • ${fmtNum(h.views)} (${fmtDelta(h.deltaFromPrev)})`
       }));
-      color = '#60a5fa';
+      color = '#0a84ff';
     } else if (state.chartMode === 'hourly-delta') {
       isBar = true;
       points = data.hourly.map((h) => ({
         label: h.hourKey.slice(5),
         value: h.deltaFromPrev,
-        meta: `${h.hourKey} • ${fmtDelta(h.deltaFromPrev)} views (${fmtNum(h.views)} total)`
+        meta: `${h.hourKey} • ${fmtDelta(h.deltaFromPrev)}`
       }));
-      color = '#10b981';
+      color = '#30d158';
     } else {
       isBar = true;
       points = data.daily.map((d) => ({
         label: d.date.slice(5),
         value: d.dailyGain,
-        meta: `${d.date} • ${fmtDelta(d.dailyGain)} daily gain (End: ${fmtNum(d.endViews)})`
+        meta: `${d.date} • ${fmtDelta(d.dailyGain)}`
       }));
-      color = '#f59e0b';
+      color = '#ffd60a';
     }
 
     if (points.length === 0) {
@@ -872,8 +683,8 @@
       const val = Math.round(minVal + frac * (maxVal - minVal));
       const y = scaleY(val);
       gridLines.push(`
-        <line x1="${pad.left}" y1="${y}" x2="${width - pad.right}" y2="${y}" stroke="rgba(255,255,255,0.07)" />
-        <text x="${pad.left - 6}" y="${y + 4}" text-anchor="end" fill="#94a3b8" font-size="10">${fmtNum(
+        <line x1="${pad.left}" y1="${y}" x2="${width - pad.right}" y2="${y}" stroke="rgba(255,255,255,0.06)" />
+        <text x="${pad.left - 6}" y="${y + 4}" text-anchor="end" fill="#8e98aa" font-size="10">${fmtNum(
         val
       )}</text>
       `);
@@ -883,7 +694,7 @@
     const hitTargets = [];
 
     if (isBar) {
-      const barWidth = Math.max(8, Math.min(44, plotW / Math.max(points.length, 1) - 8));
+      const barWidth = Math.max(8, Math.min(40, plotW / Math.max(points.length, 1) - 8));
       const step = plotW / Math.max(points.length, 1);
       const zeroY = scaleY(0);
 
@@ -894,11 +705,11 @@
         const h = Math.max(3, Math.abs(zeroY - valY));
         const fill = pt.value >= 0 ? color : '#ef4444';
 
-        seriesSvg += `<rect x="${cx - barWidth / 2}" y="${y}" width="${barWidth}" height="${h}" rx="4" fill="${fill}" opacity="0.88" />`;
+        seriesSvg += `<rect x="${cx - barWidth / 2}" y="${y}" width="${barWidth}" height="${h}" rx="4" fill="${fill}" opacity="0.9" />`;
         hitTargets.push({ cx, cy: y, meta: pt.meta });
 
-        if (points.length <= 10 || i % Math.ceil(points.length / 6) === 0 || i === points.length - 1) {
-          seriesSvg += `<text x="${cx}" y="${height - 10}" text-anchor="middle" fill="#94a3b8" font-size="10">${escHtml(
+        if (points.length <= 8 || i % Math.ceil(points.length / 5) === 0 || i === points.length - 1) {
+          seriesSvg += `<text x="${cx}" y="${height - 8}" text-anchor="middle" fill="#8e98aa" font-size="10">${escHtml(
             pt.label
           )}</text>`;
         }
@@ -913,19 +724,19 @@
       seriesSvg += `
         <defs>
           <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="${color}" stop-opacity="0.32" />
-            <stop offset="100%" stop-color="${color}" stop-opacity="0.01" />
+            <stop offset="0%" stop-color="${color}" stop-opacity="0.3" />
+            <stop offset="100%" stop-color="${color}" stop-opacity="0" />
           </linearGradient>
         </defs>
         <path d="${areaD}" fill="url(#areaGrad)" />
-        <path d="${pathD}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round" />
+        <path d="${pathD}" fill="none" stroke="${color}" stroke-width="2.4" stroke-linejoin="round" />
       `;
 
       coords.forEach((c, i) => {
-        seriesSvg += `<circle cx="${c.x}" cy="${c.y}" r="4.2" fill="#0b0e14" stroke="${color}" stroke-width="2.2" />`;
+        seriesSvg += `<circle cx="${c.x}" cy="${c.y}" r="3.8" fill="#080a0f" stroke="${color}" stroke-width="2" />`;
         hitTargets.push({ cx: c.x, cy: c.y, meta: c.pt.meta });
-        if (points.length <= 8 || i % Math.ceil(points.length / 6) === 0 || i === points.length - 1) {
-          seriesSvg += `<text x="${c.x}" y="${height - 10}" text-anchor="middle" fill="#94a3b8" font-size="10">${escHtml(
+        if (points.length <= 7 || i % Math.ceil(points.length / 5) === 0 || i === points.length - 1) {
+          seriesSvg += `<text x="${c.x}" y="${height - 8}" text-anchor="middle" fill="#8e98aa" font-size="10">${escHtml(
             c.pt.label
           )}</text>`;
         }
@@ -935,12 +746,12 @@
     const hitsSvg = hitTargets
       .map(
         (h, idx) =>
-          `<circle class="chart-hit" data-idx="${idx}" cx="${h.cx}" cy="${h.cy}" r="16" fill="transparent" style="cursor:pointer" />`
+          `<circle class="chart-hit" data-idx="${idx}" cx="${h.cx}" cy="${h.cy}" r="18" fill="transparent" style="cursor:pointer" />`
       )
       .join('');
 
     container.innerHTML = `
-      <svg viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img" aria-label="Views analytics chart">
+      <svg viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img" aria-label="Views chart">
         ${gridLines.join('')}
         ${seriesSvg}
         ${hitsSvg}
@@ -955,8 +766,8 @@
       if (!item) return;
       tooltip.textContent = item.meta;
       tooltip.hidden = false;
-      const left = Math.min(width - 210, Math.max(8, item.cx - 80));
-      const top = Math.max(4, item.cy - 34);
+      const left = Math.min(width - 190, Math.max(8, item.cx - 75));
+      const top = Math.max(4, item.cy - 32);
       tooltip.style.left = `${left}px`;
       tooltip.style.top = `${top}px`;
     };
@@ -972,8 +783,7 @@
 
   function renderHourlyTable(hourly) {
     if (!hourly || hourly.length === 0) {
-      els.hourlyTableBody.innerHTML =
-        '<tr><td colspan="7" class="muted">No hourly snapshots recorded yet.</td></tr>';
+      els.hourlyTableBody.innerHTML = '<tr><td colspan="5" class="muted">No hourly snapshots yet.</td></tr>';
       return;
     }
 
@@ -982,15 +792,11 @@
       .map(
         (h) => `
       <tr>
-        <td class="num">${escHtml(h.hourKey)}</td>
-        <td>${escHtml(fmtLocalTime(h.updatedAt || h.timestamp))}</td>
+        <td class="num">${escHtml(h.hourKey.slice(5))}</td>
         <td class="num"><strong>${fmtNum(h.views)}</strong></td>
         <td class="num ${deltaClass(h.deltaFromPrev)}">${fmtDelta(h.deltaFromPrev)}</td>
         <td class="num ${deltaClass(h.pctChange)}">${h.pctChange > 0 ? '+' : ''}${h.pctChange}%</td>
-        <td class="num">${fmtNum(h.ratePerHour)}/hr</td>
-        <td><span class="pill pill-muted">${escHtml(h.lastSource || 'cron')} (${
-          h.fetchesInHour || 1
-        }x)</span></td>
+        <td class="num">${fmtNum(h.ratePerHour)}</td>
       </tr>
     `
       )
@@ -999,8 +805,7 @@
 
   function renderDailyTable(daily) {
     if (!daily || daily.length === 0) {
-      els.dailyTableBody.innerHTML =
-        '<tr><td colspan="8" class="muted">No daily summaries yet.</td></tr>';
+      els.dailyTableBody.innerHTML = '<tr><td colspan="5" class="muted">No daily summaries yet.</td></tr>';
       return;
     }
 
@@ -1010,14 +815,11 @@
         (d) => `
       <tr>
         <td class="num"><strong>${escHtml(d.date)}</strong></td>
-        <td class="num">${d.previousDayEndViews === null ? '—' : fmtNum(d.previousDayEndViews)}</td>
-        <td class="num">${fmtNum(d.firstViews)}</td>
-        <td class="num"><strong>${fmtNum(d.endViews)}</strong></td>
+        <td class="num">${fmtNum(d.endViews)}</td>
         <td class="num ${deltaClass(d.dailyGain)}"><strong>${fmtDelta(d.dailyGain)}</strong></td>
         <td class="num ${deltaClass(d.dayOverDayDiff)}">${
           d.dayOverDayDiff === null ? '—' : fmtDelta(d.dayOverDayDiff)
         }</td>
-        <td class="num ${deltaClass(d.dayPct)}">${d.dayPct > 0 ? '+' : ''}${d.dayPct ?? 0}%</td>
         <td class="num">${fmtNum(d.hourlyCount)}</td>
       </tr>
     `
@@ -1035,62 +837,12 @@
     document.getElementById('tabJson').classList.toggle('active', tabName === 'json');
   }
 
-  function openPhoneModal() {
-    const lanUrls = state.serverStats?.lanUrls || [];
-    const localUrl = state.serverStats?.localUrl || window.location.origin;
-    const allUrls = lanUrls.length > 0 ? lanUrls : [localUrl];
-    const canShare = typeof navigator.share === 'function';
-
-    els.lanUrlsList.innerHTML = allUrls
-      .map(
-        (url) => `
-      <div class="lan-url-row">
-        <code>${escHtml(url)}</code>
-        <div style="display:flex;gap:6px;">
-          ${
-            canShare
-              ? `<button type="button" class="btn btn-secondary btn-sm" data-share-url="${escHtml(
-                  url
-                )}">Share</button>`
-              : ''
-          }
-          <button type="button" class="btn btn-primary btn-sm" data-copy-url="${escHtml(url)}">Copy</button>
-        </div>
-      </div>
-    `
-      )
-      .join('');
-
-    els.phoneModal.hidden = false;
-  }
-
   // Event Listeners
-  document.querySelectorAll('.view-btn').forEach((btn) => {
-    btn.addEventListener('click', () => applyViewMode(btn.dataset.viewPref));
+  document.querySelectorAll('.itab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => setMobileTab(btn.dataset.mobTab));
   });
 
-  document.querySelectorAll('.mob-nav-btn').forEach((btn) => {
-    btn.addEventListener('click', () => setMobileTab(btn.dataset.mobNav));
-  });
-
-  els.pasteLinkBtn.addEventListener('click', async () => {
-    if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
-      try {
-        const text = await navigator.clipboard.readText();
-        if (text) {
-          els.videoUrlInput.value = text.trim();
-          els.videoUrlInput.focus();
-          showToast('Pasted link from clipboard', 'info');
-          return;
-        }
-      } catch {
-        // fallback below
-      }
-    }
-    els.videoUrlInput.focus();
-    els.videoUrlInput.select();
-    showToast('Tap and hold the input box -> Paste your YouTube link', 'info');
-  });
+  els.backToVideosBtn.addEventListener('click', () => setMobileTab('videos'));
 
   els.addVideoForm.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1098,16 +850,17 @@
     if (!raw) return;
 
     els.addVideoBtn.disabled = true;
-    els.addVideoBtn.textContent = 'Fetching Live...';
+    els.addVideoBtn.textContent = '...';
 
     try {
-      await addLinksToServer(raw, true);
+      await addLinksToServer(raw);
       els.videoUrlInput.value = '';
+      els.videoUrlInput.blur();
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
       els.addVideoBtn.disabled = false;
-      els.addVideoBtn.textContent = 'Add & Fetch Live';
+      els.addVideoBtn.textContent = 'Add';
     }
   });
 
@@ -1121,7 +874,7 @@
       } else {
         const totalDiff = (res.results || []).reduce((acc, r) => acc + (r.liveDiff || 0), 0);
         showToast(
-          `Synced ${res.summary.succeeded}/${res.summary.total} videos (${fmtDelta(totalDiff)} live)`,
+          `Synced ${res.summary.succeeded}/${res.summary.total} (${fmtDelta(totalDiff)})`,
           'success'
         );
       }
@@ -1130,7 +883,7 @@
       showToast(err.message, 'error');
     } finally {
       els.syncAllBtn.disabled = false;
-      els.syncAllBtn.textContent = 'Sync All Live';
+      els.syncAllBtn.textContent = 'Refresh All';
     }
   });
 
@@ -1144,20 +897,17 @@
 
     if (action === 'inspect') {
       await loadInspector(videoId, true, 'hourly');
-      if (state.resolvedMode === 'mobile') setMobileTab('analytics');
-    } else if (action === 'json') {
-      await loadInspector(videoId, true, 'json');
-      if (state.resolvedMode === 'mobile') setMobileTab('analytics');
+      if (window.innerWidth <= 768) setMobileTab('analytics');
     } else if (action === 'fetch') {
       const prevText = btn.textContent;
       btn.disabled = true;
-      btn.textContent = 'Fetching...';
+      btn.textContent = '...';
       try {
         const res = await apiJson(`/api/videos/${encodeURIComponent(videoId)}/fetch`, {
           method: 'POST'
         });
         showToast(
-          `${res.video.title}: ${fmtNum(res.video.latestViews)} views (${fmtDelta(res.liveDiff)} live Δ)`,
+          `${res.video.title}: ${fmtNum(res.video.latestViews)} (${fmtDelta(res.liveDiff)})`,
           'success'
         );
         await loadOverview(false);
@@ -1173,9 +923,7 @@
       }
     } else if (action === 'delete') {
       const video = state.videos.find((v) => v.videoId === videoId);
-      if (!confirm(`Stop tracking "${video?.title || videoId}" and delete its JSON history?`)) {
-        return;
-      }
+      if (!confirm(`Remove "${video?.title || videoId}"?`)) return;
       try {
         await apiJson(`/api/videos/${encodeURIComponent(videoId)}`, { method: 'DELETE' });
         showToast(`Removed ${video?.title || videoId}`, 'info');
@@ -1196,14 +944,14 @@
   els.inspectorFetchBtn.addEventListener('click', async () => {
     if (!state.selectedVideoId) return;
     els.inspectorFetchBtn.disabled = true;
-    els.inspectorFetchBtn.textContent = 'Fetching...';
+    els.inspectorFetchBtn.textContent = '...';
     try {
       const res = await apiJson(
         `/api/videos/${encodeURIComponent(state.selectedVideoId)}/fetch`,
         { method: 'POST' }
       );
       showToast(
-        `${res.video.title}: ${fmtNum(res.video.latestViews)} views (${fmtDelta(res.liveDiff)} live Δ)`,
+        `${res.video.title}: ${fmtNum(res.video.latestViews)} (${fmtDelta(res.liveDiff)})`,
         'success'
       );
       await loadOverview(false);
@@ -1211,68 +959,9 @@
       showToast(err.message, 'error');
     } finally {
       els.inspectorFetchBtn.disabled = false;
-      els.inspectorFetchBtn.textContent = 'Fetch Live Now';
+      els.inspectorFetchBtn.textContent = 'Refresh';
     }
   });
-
-  els.mobileOpenJsonBtn.addEventListener('click', async () => {
-    if (!state.selectedVideoId && state.videos.length > 0) {
-      await loadInspector(state.videos[0].videoId, false, 'json');
-    } else {
-      setActiveTab('json');
-    }
-    setMobileTab('analytics');
-    els.rawJsonViewer.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  });
-
-  els.mobileConnectBtn.addEventListener('click', openPhoneModal);
-  els.closePhoneModalBtn.addEventListener('click', () => {
-    els.phoneModal.hidden = true;
-  });
-  els.phoneModal.addEventListener('click', (e) => {
-    if (e.target === els.phoneModal) els.phoneModal.hidden = true;
-  });
-  els.lanUrlsList.addEventListener('click', async (e) => {
-    const shareBtn = e.target.closest('button[data-share-url]');
-    if (shareBtn) {
-      try {
-        await navigator.share({
-          title: 'YouTube Watcher',
-          url: shareBtn.dataset.shareUrl
-        });
-      } catch {
-        // user cancelled share
-      }
-      return;
-    }
-
-    const btn = e.target.closest('button[data-copy-url]');
-    if (!btn) return;
-    const ok = await copyText(btn.dataset.copyUrl);
-    showToast(
-      ok ? `Copied ${btn.dataset.copyUrl}` : 'Copy failed — select URL manually',
-      ok ? 'success' : 'error'
-    );
-  });
-  els.previewMobileBtn.addEventListener('click', () => {
-    els.phoneModal.hidden = true;
-    applyViewMode('mobile');
-  });
-
-  function handleClearCookies() {
-    BrowserCookieStore.clearAll();
-    if (els.cookieStatusText) {
-      els.cookieStatusText.textContent = 'Browser Cookie: 0 B (cleared)';
-    }
-    showToast('Cleared browser cookies & local cache', 'info');
-  }
-
-  if (els.clearCookiesBtn) {
-    els.clearCookiesBtn.addEventListener('click', handleClearCookies);
-  }
-  if (els.mobileClearCookiesBtn) {
-    els.mobileClearCookiesBtn.addEventListener('click', handleClearCookies);
-  }
 
   document.querySelectorAll('.seg-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.chartMode === state.chartMode);
@@ -1290,10 +979,7 @@
 
   els.copyJsonBtn.addEventListener('click', async () => {
     const ok = await copyText(els.rawJsonViewer.textContent);
-    showToast(
-      ok ? 'Copied JSON to clipboard' : 'Could not copy automatically — select and copy manually',
-      ok ? 'success' : 'error'
-    );
+    showToast(ok ? 'Copied JSON' : 'Copy failed', ok ? 'success' : 'error');
   });
 
   els.searchInput.addEventListener('input', (e) => {
@@ -1301,23 +987,9 @@
     renderVideosGrid();
   });
 
-  els.sortSelect.value = state.sortBy;
-  els.sortSelect.addEventListener('change', (e) => {
-    state.sortBy = e.target.value;
-    persistBrowserState();
-    renderVideosGrid();
-  });
-
   window.addEventListener('resize', () => {
-    if (state.viewPref === 'auto') {
-      applyViewMode('auto');
-    } else if (!els.inspectorSection.hidden) {
-      renderChart();
-    }
+    if (!els.inspectorSection.hidden) renderChart();
   });
-
-  // Boot: apply view mode (auto-sets Mobile View on phones), handle ?add= URLs, and load overview
-  applyViewMode(state.viewPref);
 
   (async () => {
     try {
@@ -1325,7 +997,7 @@
       const addParam = params.get('add') || params.get('url') || params.get('text');
       if (addParam) {
         window.history.replaceState({}, '', window.location.pathname);
-        await addLinksToServer(addParam, false);
+        await addLinksToServer(addParam);
       } else {
         await loadOverview(true);
       }
@@ -1337,5 +1009,4 @@
   setInterval(() => {
     loadOverview(false).catch(() => {});
   }, 60000);
-  setInterval(() => updateSchedulerLabel(), 15000);
 })();

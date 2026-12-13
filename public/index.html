@@ -3,197 +3,122 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#05070b">
+  <meta name="theme-color" content="#000000">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <title>YouTube Watcher — Live Views &amp; Hourly JSON Analytics</title>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>YouTube Watcher</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
-<body data-view-mode="desktop" data-mobile-tab="feed">
+<body data-tab="videos">
   <div class="app-shell">
-    <!-- Top Header -->
+    <!-- Minimal Clean Header -->
     <header class="topbar">
       <div class="brand">
         <div class="brand-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
             <polygon points="6 4 20 12 6 20 6 4" fill="currentColor"></polygon>
           </svg>
         </div>
         <div>
-          <div class="brand-title-row">
-            <h1>YouTube Watcher</h1>
-            <span class="mode-badge" id="activeModeBadge">Desktop</span>
-          </div>
-          <p class="subtitle">Hourly JSON view tracker &amp; live difference analytics</p>
+          <h1>YouTube Watcher</h1>
+          <p class="subtitle" id="statusSubtitle">Live views &amp; hourly analytics</p>
         </div>
       </div>
 
-      <div class="topbar-right">
-        <!-- View Mode Option: Auto / Mobile / Desktop -->
-        <div class="view-switcher" role="group" aria-label="Display view mode">
-          <button type="button" class="view-btn active" data-view-pref="auto" title="Auto-detect Mobile or Desktop">Auto</button>
-          <button type="button" class="view-btn" data-view-pref="mobile" title="Switch to Mobile View">Mobile</button>
-          <button type="button" class="view-btn" data-view-pref="desktop" title="Switch to Desktop View">Desktop</button>
-        </div>
-
-        <button class="btn btn-ghost btn-sm" id="mobileConnectBtn" type="button" title="Open on Phone / LAN link">
-          Phone Link
-        </button>
-
-        <div class="server-pill" id="serverStatsPill" title="Server memory and JSON storage footprint">
-          <span class="dot pulse"></span>
-          <span id="serverStatsText">Loading telemetry...</span>
-        </div>
-
-        <button class="btn btn-secondary btn-sm" id="syncAllBtn" type="button">
-          Sync All Live
-        </button>
-
-        <a class="btn btn-ghost btn-sm desktop-only-inline" href="/api/export?download=1" download="youtube-watcher-export.json">
-          Export JSON
-        </a>
-      </div>
+      <button class="btn btn-secondary btn-sm" id="syncAllBtn" type="button">
+        Refresh All
+      </button>
     </header>
 
-    <!-- Add Video Link Section -->
-    <section class="card add-section" data-mobile-panel="add">
-      <div class="mobile-panel-head">
-        <h2>Add YouTube Link to Server</h2>
-        <p class="muted">Fetches live views, title, thumbnail &amp; starts hourly JSON tracking automatically.</p>
-      </div>
+    <!-- Clean Add Link Bar -->
+    <section class="card add-section" data-panel="videos">
       <form id="addVideoForm" class="add-form">
-        <div class="input-wrap">
-          <label for="videoUrlInput" class="sr-only">YouTube video link(s)</label>
-          <input
-            id="videoUrlInput"
-            type="text"
-            placeholder="Paste YouTube link(s) — e.g. https://youtu.be/vBk5QPlcLzs?si=..."
-            autocomplete="off"
-            required
-          >
-        </div>
-        <div class="add-btn-group">
-          <button type="button" class="btn btn-secondary" id="pasteLinkBtn" title="Paste link from clipboard">
-            Paste
-          </button>
-          <button type="submit" class="btn btn-primary" id="addVideoBtn">
-            Add &amp; Fetch Live
-          </button>
-        </div>
+        <label for="videoUrlInput" class="sr-only">Paste any YouTube link</label>
+        <input
+          id="videoUrlInput"
+          type="text"
+          inputmode="url"
+          enterkeyhint="go"
+          placeholder="Paste any YouTube link (watch, youtu.be, shorts, live)..."
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
+          required
+        >
+        <button type="submit" class="btn btn-primary" id="addVideoBtn">
+          Add
+        </button>
       </form>
-      <div class="scheduler-bar">
-        <span id="schedulerStatusText">Hourly server collector: initializing...</span>
-        <span class="muted">
-          <span id="cookieStatusText">Browser Cookie: 0 B</span>
-          • <button type="button" class="link-btn" id="clearCookiesBtn" title="Clear browser cookie backup">Clear Cookie</button>
-        </span>
-      </div>
     </section>
 
-    <!-- Overview KPIs -->
-    <section class="kpi-grid" data-mobile-panel="feed" aria-label="Portfolio summary">
+    <!-- Clean KPI Summary -->
+    <section class="kpi-grid" data-panel="videos" aria-label="Summary">
       <article class="card kpi-card">
-        <span class="kpi-label">Tracked Videos</span>
+        <span class="kpi-label">Videos</span>
         <strong class="kpi-value" id="kpiVideosCount">0</strong>
-        <span class="kpi-sub">Active hourly watchers</span>
       </article>
       <article class="card kpi-card">
-        <span class="kpi-label">Combined Live Views</span>
+        <span class="kpi-label">Total Views</span>
         <strong class="kpi-value" id="kpiTotalViews">0</strong>
-        <span class="kpi-sub">Across all tracked links</span>
       </article>
       <article class="card kpi-card">
-        <span class="kpi-label">Last Hour Increase</span>
+        <span class="kpi-label">Last Hour</span>
         <strong class="kpi-value delta-pos" id="kpiHourlyDelta">+0</strong>
-        <span class="kpi-sub" id="kpiFastestSub">Sum of latest hourly Δ</span>
       </article>
       <article class="card kpi-card">
-        <span class="kpi-label">Today's Total Gain</span>
+        <span class="kpi-label">Today</span>
         <strong class="kpi-value delta-pos" id="kpiDailyGain">+0</strong>
-        <span class="kpi-sub">Matched against daily baseline</span>
       </article>
     </section>
 
-    <!-- Tracked Videos Section -->
-    <section class="videos-section" data-mobile-panel="feed">
-      <div class="section-header">
+    <!-- Clean Tracked Videos List -->
+    <section class="videos-section" data-panel="videos">
+      <div class="section-header" id="videosHeader">
         <h2>Tracked Videos</h2>
-        <div class="toolbar">
-          <input
-            type="search"
-            id="searchInput"
-            class="search-input"
-            placeholder="Filter title, channel, ID..."
-          >
-          <select id="sortSelect" class="select-input" aria-label="Sort videos">
-            <option value="added">Recently Added</option>
-            <option value="views">Highest Views</option>
-            <option value="hourly">Top Hourly Increase</option>
-            <option value="daily">Top Daily Gain</option>
-          </select>
-        </div>
+        <input
+          type="search"
+          id="searchInput"
+          class="search-input"
+          placeholder="Search..."
+          hidden
+        >
       </div>
 
       <div id="videosGrid" class="videos-grid">
-        <div class="empty-state card">Loading tracked videos...</div>
+        <div class="empty-state card">Loading videos...</div>
       </div>
     </section>
 
-    <!-- Cross-Video Comparison Analytics Leaderboard -->
-    <section class="card leaderboard-section" id="leaderboardSection" data-mobile-panel="analytics">
-      <div class="section-header" style="margin-bottom: 10px;">
-        <div>
-          <h2>Portfolio Comparison Analytics</h2>
-          <p class="muted" style="margin: 2px 0 0; font-size: 0.8rem;">Live side-by-side performance across all tracked videos</p>
+    <!-- Clean Analytics Inspector -->
+    <section class="card inspector-section" id="inspectorSection" data-panel="analytics" hidden>
+      <div class="inspector-top-nav">
+        <button type="button" class="back-btn" id="backToVideosBtn">‹ Videos</button>
+        <div class="inspector-top-actions">
+          <button class="btn btn-primary btn-sm" id="inspectorFetchBtn" type="button">Refresh</button>
+          <a class="btn btn-ghost btn-sm" id="inspectorDownloadBtn" href="#" download>JSON</a>
         </div>
-        <span class="pill pill-blue" id="fastestLeaderPill">Fastest: —</span>
       </div>
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Video</th>
-              <th class="num">Views</th>
-              <th class="num">Share</th>
-              <th class="num">Last Hour Δ</th>
-              <th class="num">Today Gain</th>
-              <th class="num">Total Growth</th>
-              <th class="num">Avg / hr</th>
-            </tr>
-          </thead>
-          <tbody id="leaderboardBody"></tbody>
-        </table>
-      </div>
-    </section>
 
-    <!-- Selected Video Analytics & JSON Difference Inspector -->
-    <section class="card inspector-section" id="inspectorSection" data-mobile-panel="analytics" hidden>
-      <div class="inspector-header">
-        <div class="inspector-title-wrap">
-          <img id="inspectorThumb" class="inspector-thumb" src="" alt="">
-          <div>
-            <div class="inspector-eyebrow">
-              <span>Live Difference &amp; Hourly JSON Analytics</span>
-              <span class="pill" id="velocityTrendPill">Steady</span>
-            </div>
-            <h2 id="inspectorTitle">Select a video</h2>
-            <div class="inspector-meta">
-              <span id="inspectorAuthor"></span>
-              <span>•</span>
-              <a id="inspectorLink" href="#" target="_blank" rel="noopener noreferrer">Open on YouTube</a>
-            </div>
+      <div class="inspector-title-wrap">
+        <img id="inspectorThumb" class="inspector-thumb" src="" alt="">
+        <div class="inspector-title-text">
+          <div class="inspector-eyebrow">
+            <span class="pill" id="velocityTrendPill">Steady</span>
+          </div>
+          <h2 id="inspectorTitle">Select a video</h2>
+          <div class="inspector-meta">
+            <span id="inspectorAuthor"></span>
+            <span>•</span>
+            <a id="inspectorLink" href="#" target="_blank" rel="noopener noreferrer">Open on YouTube</a>
           </div>
         </div>
-        <div class="inspector-actions">
-          <button class="btn btn-primary btn-sm" id="inspectorFetchBtn" type="button">Fetch Live Now</button>
-          <a class="btn btn-secondary btn-sm" id="inspectorDownloadBtn" href="#" download>Download JSON</a>
-        </div>
       </div>
 
-      <!-- Next Milestone Progress Card -->
+      <!-- Milestone Progress -->
       <div class="milestone-card" id="milestoneCard">
         <div class="milestone-top">
-          <span id="milestoneLabel">Next Milestone: —</span>
-          <strong id="milestoneEta">ETA: —</strong>
+          <span id="milestoneLabel">Next Milestone</span>
+          <strong id="milestoneEta">—</strong>
         </div>
         <div class="progress-track">
           <div class="progress-fill" id="milestoneFill" style="width: 0%;"></div>
@@ -201,27 +126,26 @@
         <div class="milestone-sub" id="milestoneSub">—</div>
       </div>
 
-      <!-- Detailed Metrics Strip -->
+      <!-- Analytics Grid -->
       <div class="mini-kpi-grid" id="inspectorMetrics"></div>
 
-      <!-- Chart Controls & SVG Chart -->
+      <!-- Interactive Chart -->
       <div class="chart-panel">
         <div class="chart-header">
           <div class="segmented" role="tablist" aria-label="Chart view">
-            <button type="button" class="seg-btn active" data-chart-mode="hourly-views">Hourly Views</button>
+            <button type="button" class="seg-btn active" data-chart-mode="hourly-views">Views</button>
             <button type="button" class="seg-btn" data-chart-mode="hourly-delta">Hourly Δ</button>
-            <button type="button" class="seg-btn" data-chart-mode="daily-gain">Daily Gain</button>
+            <button type="button" class="seg-btn" data-chart-mode="daily-gain">Daily</button>
           </div>
-          <span class="chart-hint" id="chartHint">Tap or hover for exact JSON snapshot details</span>
         </div>
         <div class="chart-container" id="chartContainer"></div>
       </div>
 
-      <!-- Data Tabs: Hourly / Daily / Raw JSON -->
+      <!-- Data Tables -->
       <div class="tabs-bar">
-        <button type="button" class="tab-btn active" data-tab="hourly">Hourly Snapshots &amp; Δ</button>
-        <button type="button" class="tab-btn" data-tab="daily">Daily Match Summary</button>
-        <button type="button" class="tab-btn" data-tab="json">Raw JSON File</button>
+        <button type="button" class="tab-btn active" data-tab="hourly">Hourly</button>
+        <button type="button" class="tab-btn" data-tab="daily">Daily</button>
+        <button type="button" class="tab-btn" data-tab="json">JSON</button>
       </div>
 
       <div id="tabHourly" class="tab-pane active">
@@ -229,13 +153,11 @@
           <table class="data-table">
             <thead>
               <tr>
-                <th>Hour Bucket</th>
-                <th>Recorded At</th>
+                <th>Hour</th>
                 <th class="num">Views</th>
-                <th class="num">Hourly Δ</th>
-                <th class="num">% Change</th>
-                <th class="num">Rate / hr</th>
-                <th>Source</th>
+                <th class="num">Δ</th>
+                <th class="num">%</th>
+                <th class="num">Rate/hr</th>
               </tr>
             </thead>
             <tbody id="hourlyTableBody"></tbody>
@@ -249,12 +171,9 @@
             <thead>
               <tr>
                 <th>Date</th>
-                <th class="num">Prev Day End</th>
-                <th class="num">First Snapshot</th>
                 <th class="num">End Views</th>
-                <th class="num">Daily Increase</th>
-                <th class="num">Day-over-Day Δ</th>
-                <th class="num">Day %</th>
+                <th class="num">Daily Gain</th>
+                <th class="num">vs Prev Day</th>
                 <th class="num">Pts</th>
               </tr>
             </thead>
@@ -265,71 +184,55 @@
 
       <div id="tabJson" class="tab-pane">
         <div class="json-toolbar">
-          <span class="muted" id="jsonFileLabel">data/history/video.json</span>
-          <button type="button" class="btn btn-ghost btn-sm" id="copyJsonBtn">Copy JSON</button>
+          <span class="muted" id="jsonFileLabel">history.json</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="copyJsonBtn">Copy</button>
         </div>
         <pre class="json-viewer" id="rawJsonViewer">{}</pre>
       </div>
     </section>
 
-    <!-- Mobile Tools / Server & Export Panel (shown in Mobile 'json' tab too) -->
-    <section class="card mobile-tools-section" data-mobile-panel="json">
-      <h2>Server &amp; JSON Export</h2>
-      <p class="muted" id="mobileToolsTelemetry">Server status loading...</p>
-      <div class="mobile-tools-actions">
-        <a class="btn btn-secondary" href="/api/export?download=1" download="youtube-watcher-export.json">
-          Download Full JSON Bundle
-        </a>
-        <button class="btn btn-primary" type="button" id="mobileOpenJsonBtn">
-          Inspect Selected Video JSON
-        </button>
-        <button class="btn btn-danger" type="button" id="mobileClearCookiesBtn">
-          Clear Browser Cookie Data
-        </button>
+    <!-- Portfolio Comparison (shown cleanly in Analytics) -->
+    <section class="card leaderboard-section" id="leaderboardSection" data-panel="analytics" hidden>
+      <div class="section-header" style="margin-bottom: 10px;">
+        <h2>Comparison</h2>
+        <span class="pill pill-blue" id="fastestLeaderPill">—</span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Video</th>
+              <th class="num">Views</th>
+              <th class="num">1h Δ</th>
+              <th class="num">Today</th>
+              <th class="num">Avg/hr</th>
+            </tr>
+          </thead>
+          <tbody id="leaderboardBody"></tbody>
+        </table>
       </div>
     </section>
   </div>
 
-  <!-- Mobile Bottom Navigation Bar (only active in Mobile View) -->
-  <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Mobile navigation">
-    <button type="button" class="mob-nav-btn active" data-mob-nav="feed">
-      <span class="mob-nav-ico">📺</span>
+  <!-- Minimal iOS-Style 2-Tab Bottom Bar (Mobile / iPhone only) -->
+  <nav class="iphone-tabbar" aria-label="Navigation">
+    <button type="button" class="itab-btn active" data-mob-tab="videos">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+        <rect x="3" y="5" width="18" height="14" rx="3"></rect>
+        <polygon points="10 9 16 12 10 15 10 9" fill="currentColor" stroke="none"></polygon>
+      </svg>
       <span>Videos</span>
     </button>
-    <button type="button" class="mob-nav-btn" data-mob-nav="add">
-      <span class="mob-nav-ico">➕</span>
-      <span>Add Link</span>
-    </button>
-    <button type="button" class="mob-nav-btn" data-mob-nav="analytics">
-      <span class="mob-nav-ico">📊</span>
+    <button type="button" class="itab-btn" data-mob-tab="analytics">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M4 19V5"></path>
+        <path d="M4 19h16"></path>
+        <path d="M8 15l4-4 3 3 5-6"></path>
+      </svg>
       <span>Analytics</span>
-    </button>
-    <button type="button" class="mob-nav-btn" data-mob-nav="json">
-      <span class="mob-nav-ico">🧾</span>
-      <span>JSON &amp; Server</span>
     </button>
   </nav>
 
-  <!-- Phone / LAN Connect Modal -->
-  <div class="modal-backdrop" id="phoneModal" hidden>
-    <div class="card modal-card" role="dialog" aria-modal="true" aria-labelledby="phoneModalTitle">
-      <div class="modal-head">
-        <h3 id="phoneModalTitle">Open on Your Mobile Phone</h3>
-        <button type="button" class="btn btn-ghost btn-sm" id="closePhoneModalBtn">✕</button>
-      </div>
-      <p class="muted" style="margin: 0;">
-        Connect your phone to the same Wi-Fi network as this computer and open any URL below. Mobile View is automatically enabled on phones!
-      </p>
-      <div id="lanUrlsList" class="lan-urls-list"></div>
-      <div class="modal-foot">
-        <button type="button" class="btn btn-secondary btn-sm" id="previewMobileBtn">
-          Preview Mobile View Here
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Toast Container -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script src="/app.js"></script>
