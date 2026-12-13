@@ -96,6 +96,28 @@
       } catch {
         // ignore quota
       }
+    },
+    removeVideoHistory(videoId) {
+      if (!videoId) return;
+      try {
+        const cache = JSON.parse(localStorage.getItem(HISTORY_CACHE_KEY) || '{}');
+        delete cache[videoId];
+        localStorage.setItem(HISTORY_CACHE_KEY, JSON.stringify(cache));
+      } catch {
+        // ignore
+      }
+    },
+    loadBackup() {
+      try {
+        const videos = JSON.parse(localStorage.getItem('ytw_videos_backup') || '[]');
+        const histories = JSON.parse(localStorage.getItem(HISTORY_CACHE_KEY) || '{}');
+        return {
+          videos: Array.isArray(videos) ? videos : [],
+          histories: histories && typeof histories === 'object' ? histories : {}
+        };
+      } catch {
+        return { videos: [], histories: {} };
+      }
     }
   };
 
@@ -105,6 +127,7 @@
     videos: [],
     overview: null,
     scheduler: null,
+    serverStats: null,
     selectedVideoId: savedPrefs.selectedVideoId || null,
     selectedAnalytics: null,
     selectedRawJson: null,
@@ -122,6 +145,7 @@
     addVideoForm: document.getElementById('addVideoForm'),
     videoUrlInput: document.getElementById('videoUrlInput'),
     addVideoBtn: document.getElementById('addVideoBtn'),
+    storageNotice: document.getElementById('storageNotice'),
     kpiVideosCount: document.getElementById('kpiVideosCount'),
     kpiTotalViews: document.getElementById('kpiTotalViews'),
     kpiHourlyDelta: document.getElementById('kpiHourlyDelta'),
@@ -296,10 +320,33 @@
 
     if (!state.hasSyncedCookies) {
       state.hasSyncedCookies = true;
+      const backup = BrowserCookieStore.loadBackup();
+      const serverMap = new Map((data.videos || []).map((v) => [v.videoId, v]));
+
+      // 1. Restore cached hourly JSON histories if server has fewer snapshots or missing videos
+      const needsHistoryRestore = Object.entries(backup.histories).some(([id, hist]) => {
+        const srvVid = serverMap.get(id);
+        const cachedLen = Array.isArray(hist?.hourly) ? hist.hourly.length : 0;
+        return cachedLen > 0 && (!srvVid || cachedLen > (srvVid.snapshotsCount || 0));
+      });
+
+      let changed = false;
+      if (needsHistoryRestore) {
+        try {
+          const r = await apiJson('/api/restore', {
+            method: 'POST',
+            body: JSON.stringify(backup)
+          });
+          if (r.restoredCount > 0) changed = true;
+        } catch {
+          // ignore restore failure
+        }
+      }
+
+      // 2. Also restore any cookie-only links not yet on server
       const cookieList = BrowserCookieStore.loadWatchlist();
-      const serverIds = new Set((data.videos || []).map((v) => v.videoId));
       const missingLinks = cookieList
-        .filter((item) => item && item.id && item.u && !serverIds.has(item.id))
+        .filter((item) => item && item.id && item.u && !serverMap.has(item.id) && !backup.histories[item.id])
         .map((item) => item.u);
 
       if (missingLinks.length > 0) {
@@ -308,10 +355,14 @@
             method: 'POST',
             body: JSON.stringify({ urls: missingLinks.join('\n') })
           });
-          data = await apiJson('/api/overview');
+          changed = true;
         } catch {
           // ignore restore failure
         }
+      }
+
+      if (changed) {
+        data = await apiJson('/api/overview');
       }
     }
 
@@ -319,6 +370,7 @@
     state.videos = data.videos || [];
     state.overview = data.overview;
     state.scheduler = data.scheduler;
+    state.serverStats = data.serverStats;
 
     renderHeaderAndKpis();
     renderVideosGrid();
@@ -349,6 +401,11 @@
     els.kpiDailyGain.className = `kpi-value ${deltaClass(ov.totalDailyGain || 0)}`;
 
     els.searchInput.hidden = state.videos.length <= 2;
+
+    const storageMode = state.serverStats?.storageMode;
+    if (els.storageNotice) {
+      els.storageNotice.hidden = !storageMode || storageMode.persistent !== false;
+    }
 
     if (sched.lastRunAt) {
       els.statusSubtitle.textContent = `Updated ${fmtRelative(sched.lastRunAt)} • Hourly tracking`;
@@ -926,6 +983,7 @@
       if (!confirm(`Remove "${video?.title || videoId}"?`)) return;
       try {
         await apiJson(`/api/videos/${encodeURIComponent(videoId)}`, { method: 'DELETE' });
+        BrowserCookieStore.removeVideoHistory(videoId);
         showToast(`Removed ${video?.title || videoId}`, 'info');
         if (state.selectedVideoId === videoId) state.selectedVideoId = null;
         await loadOverview(true);

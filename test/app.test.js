@@ -12,7 +12,14 @@ const {
   fetchViaInnertubeAndOembed,
   fetchVideoLive
 } = require('../lib/youtube');
-const { recordSnapshot, getVideoHistory, removeVideo, DATA_DIR } = require('../lib/storage');
+const {
+  recordSnapshot,
+  restoreFromBackup,
+  getVideoHistory,
+  removeVideo,
+  DATA_DIR
+} = require('../lib/storage');
+const { encodeRespCommand, parseRespReply } = require('../lib/redisTcp');
 const { buildVideoAnalytics, buildOverviewMetrics } = require('../lib/analytics');
 
 test('extractVideoId supports all YouTube & mobile share link formats', () => {
@@ -177,4 +184,60 @@ test('parseHumanViewCount and Innertube fallback work cleanly', async () => {
   });
   assert.ok(fallbackData && fallbackData.views > 0);
   assert.ok(fallbackData.title.length > 0);
+});
+
+test('restoreFromBackup merges older hourly JSON snapshots and RESP encoder/parser works', async () => {
+  const cmd = encodeRespCommand(['SET', 'ytw:test', '{"ok":true}']);
+  assert.ok(cmd.toString('utf8').startsWith('*3\r\n$3\r\nSET\r\n'));
+  const parsedBulk = parseRespReply(Buffer.from('$5\r\nhello\r\n'));
+  assert.equal(parsedBulk.value, 'hello');
+
+  const testId = 'testRest001';
+  await removeVideo(testId, true);
+  try {
+    await recordSnapshot(
+      {
+        videoId: testId,
+        canonicalUrl: `https://www.youtube.com/watch?v=${testId}`,
+        title: 'Restore Test',
+        author: 'Channel',
+        views: 500,
+        thumbnail: 'https://i.ytimg.com/vi/testRest001/hqdefault.jpg',
+        fallbackThumbnail: 'https://i.ytimg.com/vi/testRest001/hqdefault.jpg',
+        durationSeconds: 60,
+        publishedAt: null,
+        isLive: false,
+        fetchedAt: new Date(2026, 11, 13, 14, 0, 0).toISOString()
+      },
+      `https://youtu.be/${testId}`,
+      'test'
+    );
+
+    const res = await restoreFromBackup({
+      videos: [{ videoId: testId, title: 'Restore Test', author: 'Channel' }],
+      histories: {
+        [testId]: {
+          videoId: testId,
+          hourly: [
+            {
+              hourKey: '2026-12-13T12:00',
+              dateKey: '2026-12-13',
+              timestamp: new Date(2026, 11, 13, 12, 0, 0).toISOString(),
+              updatedAt: new Date(2026, 11, 13, 12, 0, 0).toISOString(),
+              views: 420
+            }
+          ]
+        }
+      }
+    });
+
+    assert.equal(res.restoredCount, 1);
+    const merged = await getVideoHistory(testId);
+    assert.equal(merged.hourly.length, 2);
+    assert.equal(merged.hourly[0].views, 420);
+    assert.equal(merged.hourly[1].views, 500);
+    assert.equal(merged.hourly[1].deltaFromPrev, 80);
+  } finally {
+    await removeVideo(testId, true);
+  }
 });
