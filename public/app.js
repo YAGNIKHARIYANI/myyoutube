@@ -260,6 +260,32 @@
     setTimeout(() => toast.remove(), 4200);
   }
 
+  async function copyText(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        // fallback below
+      }
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    ta.remove();
+    return ok;
+  }
+
   // =========================================================================
   // View Mode Management (Auto-detect Mobile + Manual Override Option)
   // =========================================================================
@@ -1013,13 +1039,23 @@
     const lanUrls = state.serverStats?.lanUrls || [];
     const localUrl = state.serverStats?.localUrl || window.location.origin;
     const allUrls = lanUrls.length > 0 ? lanUrls : [localUrl];
+    const canShare = typeof navigator.share === 'function';
 
     els.lanUrlsList.innerHTML = allUrls
       .map(
         (url) => `
       <div class="lan-url-row">
         <code>${escHtml(url)}</code>
-        <button type="button" class="btn btn-primary btn-sm" data-copy-url="${escHtml(url)}">Copy</button>
+        <div style="display:flex;gap:6px;">
+          ${
+            canShare
+              ? `<button type="button" class="btn btn-secondary btn-sm" data-share-url="${escHtml(
+                  url
+                )}">Share</button>`
+              : ''
+          }
+          <button type="button" class="btn btn-primary btn-sm" data-copy-url="${escHtml(url)}">Copy</button>
+        </div>
       </div>
     `
       )
@@ -1038,17 +1074,22 @@
   });
 
   els.pasteLinkBtn.addEventListener('click', async () => {
-    try {
-      const text = await navigator.clipboard.readText();
-      if (text) {
-        els.videoUrlInput.value = text.trim();
-        els.videoUrlInput.focus();
-        showToast('Pasted link from clipboard', 'info');
+    if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text) {
+          els.videoUrlInput.value = text.trim();
+          els.videoUrlInput.focus();
+          showToast('Pasted link from clipboard', 'info');
+          return;
+        }
+      } catch {
+        // fallback below
       }
-    } catch {
-      showToast('Clipboard access blocked — paste manually into the box', 'info');
-      els.videoUrlInput.focus();
     }
+    els.videoUrlInput.focus();
+    els.videoUrlInput.select();
+    showToast('Tap and hold the input box -> Paste your YouTube link', 'info');
   });
 
   els.addVideoForm.addEventListener('submit', async (e) => {
@@ -1192,14 +1233,26 @@
     if (e.target === els.phoneModal) els.phoneModal.hidden = true;
   });
   els.lanUrlsList.addEventListener('click', async (e) => {
+    const shareBtn = e.target.closest('button[data-share-url]');
+    if (shareBtn) {
+      try {
+        await navigator.share({
+          title: 'YouTube Watcher',
+          url: shareBtn.dataset.shareUrl
+        });
+      } catch {
+        // user cancelled share
+      }
+      return;
+    }
+
     const btn = e.target.closest('button[data-copy-url]');
     if (!btn) return;
-    try {
-      await navigator.clipboard.writeText(btn.dataset.copyUrl);
-      showToast(`Copied ${btn.dataset.copyUrl}`, 'success');
-    } catch {
-      showToast('Copy failed — select URL manually', 'error');
-    }
+    const ok = await copyText(btn.dataset.copyUrl);
+    showToast(
+      ok ? `Copied ${btn.dataset.copyUrl}` : 'Copy failed — select URL manually',
+      ok ? 'success' : 'error'
+    );
   });
   els.previewMobileBtn.addEventListener('click', () => {
     els.phoneModal.hidden = true;
@@ -1236,12 +1289,11 @@
   });
 
   els.copyJsonBtn.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(els.rawJsonViewer.textContent);
-      showToast('Copied JSON to clipboard', 'success');
-    } catch {
-      showToast('Could not copy automatically — select and copy manually', 'error');
-    }
+    const ok = await copyText(els.rawJsonViewer.textContent);
+    showToast(
+      ok ? 'Copied JSON to clipboard' : 'Could not copy automatically — select and copy manually',
+      ok ? 'success' : 'error'
+    );
   });
 
   els.searchInput.addEventListener('input', (e) => {
@@ -1270,7 +1322,7 @@
   (async () => {
     try {
       const params = new URLSearchParams(window.location.search);
-      const addParam = params.get('add') || params.get('url');
+      const addParam = params.get('add') || params.get('url') || params.get('text');
       if (addParam) {
         window.history.replaceState({}, '', window.location.pathname);
         await addLinksToServer(addParam, false);

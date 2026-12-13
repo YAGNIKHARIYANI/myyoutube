@@ -9,24 +9,37 @@ const { extractVideoId, parseBulkInputs, fetchVideoLive } = require('../lib/yout
 const { recordSnapshot, getVideoHistory, removeVideo, DATA_DIR } = require('../lib/storage');
 const { buildVideoAnalytics, buildOverviewMetrics } = require('../lib/analytics');
 
-test('extractVideoId supports youtu.be with ?si=, watch?v=, shorts, and raw IDs', () => {
+test('extractVideoId supports all YouTube & mobile share link formats', () => {
   assert.equal(
     extractVideoId('https://youtu.be/vBk5QPlcLzs?si=qohasTVsgtGNSN2k'),
     'vBk5QPlcLzs'
   );
+  assert.equal(extractVideoId('https://youtu.be/vBk5QPlcLzs/'), 'vBk5QPlcLzs');
   assert.equal(
     extractVideoId('https://youtu.be/vvHv9vL9ocg?si=YprDm1cRmUB-Rzqy'),
     'vvHv9vL9ocg'
   );
   assert.equal(extractVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=12s'), 'dQw4w9WgXcQ');
-  assert.equal(extractVideoId('https://youtube.com/shorts/abcdefghijk'), 'abcdefghijk');
+  assert.equal(extractVideoId('https://m.youtube.com/watch?v=vBk5QPlcLzs&pp=yg'), 'vBk5QPlcLzs');
+  assert.equal(extractVideoId('https://music.youtube.com/watch?v=vBk5QPlcLzs&si=123'), 'vBk5QPlcLzs');
+  assert.equal(extractVideoId('https://youtube.com/shorts/abcdefghijk?si=123&feature=share'), 'abcdefghijk');
+  assert.equal(extractVideoId('https://www.youtube.com/live/vBk5QPlcLzs?si=abc'), 'vBk5QPlcLzs');
+  assert.equal(extractVideoId('https://www.youtube.com/watch/vBk5QPlcLzs'), 'vBk5QPlcLzs');
+  assert.equal(
+    extractVideoId('https://www.youtube.com/attribution_link?a=abc&u=%2Fwatch%3Fv%3DvBk5QPlcLzs%26feature%3Dshare'),
+    'vBk5QPlcLzs'
+  );
+  assert.equal(
+    extractVideoId('Check out this video! "https://youtu.be/vBk5QPlcLzs?si=qohasTVsgtGNSN2k"'),
+    'vBk5QPlcLzs'
+  );
   assert.equal(extractVideoId('vBk5QPlcLzs'), 'vBk5QPlcLzs');
   assert.equal(extractVideoId('https://example.com/not-youtube'), null);
 });
 
-test('parseBulkInputs deduplicates multiple URLs', () => {
+test('parseBulkInputs handles share text, quotes, and deduplicates multiple URLs', () => {
   const parsed = parseBulkInputs(
-    'https://youtu.be/vBk5QPlcLzs?si=1, https://youtu.be/vvHv9vL9ocg?si=2\nhttps://www.youtube.com/watch?v=vBk5QPlcLzs'
+    'Watch this: "https://youtu.be/vBk5QPlcLzs?si=1", (https://m.youtube.com/shorts/vvHv9vL9ocg?feature=share)\nhttps://www.youtube.com/watch?v=vBk5QPlcLzs'
   );
   assert.equal(parsed.length, 2);
   assert.deepEqual(

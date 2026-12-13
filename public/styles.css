@@ -1089,6 +1089,13 @@ body[data-view-mode="mobile"] [data-mobile-panel] {
 body[data-view-mode="mobile"][data-mobile-tab="feed"] [data-mobile-panel="feed"] {
   display: block;
 }
+body[data-view-mode="mobile"][data-mobile-tab="feed"] .add-section[data-mobile-panel="add"] {
+  display: flex;
+  padding: 12px;
+}
+body[data-view-mode="mobile"][data-mobile-tab="feed"] .mobile-panel-head {
+  display: none;
+}
 body[data-view-mode="mobile"][data-mobile-tab="feed"] .kpi-grid[data-mobile-panel="feed"] {
   display: flex;
   flex-wrap: nowrap;
