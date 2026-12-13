@@ -5,7 +5,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
-const { extractVideoId, parseBulkInputs, fetchVideoLive } = require('../lib/youtube');
+const {
+  extractVideoId,
+  parseBulkInputs,
+  parseHumanViewCount,
+  fetchViaInnertubeAndOembed,
+  fetchVideoLive
+} = require('../lib/youtube');
 const { recordSnapshot, getVideoHistory, removeVideo, DATA_DIR } = require('../lib/storage');
 const { buildVideoAnalytics, buildOverviewMetrics } = require('../lib/analytics');
 
@@ -33,6 +39,8 @@ test('extractVideoId supports all YouTube & mobile share link formats', () => {
     extractVideoId('Check out this video! "https://youtu.be/vBk5QPlcLzs?si=qohasTVsgtGNSN2k"'),
     'vBk5QPlcLzs'
   );
+  assert.equal(extractVideoId('https://youtu.be/67knwABCDEF'), '67knwABCDEF');
+  assert.equal(extractVideoId('https://m.youtu.be/67knwABCDEF?si=xyz'), '67knwABCDEF');
   assert.equal(extractVideoId('vBk5QPlcLzs'), 'vBk5QPlcLzs');
   assert.equal(extractVideoId('https://example.com/not-youtube'), null);
 });
@@ -156,4 +164,17 @@ test('live fetch extracts real YouTube metadata for user sample links', async ()
   assert.equal(v2.videoId, 'vvHv9vL9ocg');
   assert.ok(v2.views > 0);
   assert.ok(v2.title.length > 0);
+});
+
+test('parseHumanViewCount and Innertube fallback work cleanly', async () => {
+  assert.equal(parseHumanViewCount('3,198 views'), 3198);
+  assert.equal(parseHumanViewCount('No views'), 0);
+  assert.equal(parseHumanViewCount('1.2K views'), 1200);
+
+  const fallbackData = await fetchViaInnertubeAndOembed('vBk5QPlcLzs', {
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+  });
+  assert.ok(fallbackData && fallbackData.views > 0);
+  assert.ok(fallbackData.title.length > 0);
 });
